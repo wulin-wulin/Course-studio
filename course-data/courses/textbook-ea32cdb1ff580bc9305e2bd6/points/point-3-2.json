@@ -1,0 +1,874 @@
+{
+  "id": "point-3-2",
+  "title": "概率潜在语义分析",
+  "shortSummary": "用潜在主题的概率生成模型解释词与文档的共现关系，并通过期望最大化估计参数。",
+  "keyTerms": [
+    "概率潜在语义分析",
+    "潜在主题",
+    "生成模型",
+    "EM算法"
+  ],
+  "animationType": "emConvergence",
+  "animationSuggestion": "逐步显示一次 EM 迭代中 Q 的软分配、两类分布的更新和对数似然上升曲线，并支持固定种子重播同一轨迹或更换种子重新初始化。",
+  "difficulty": "进阶",
+  "importance": 0.85,
+  "prerequisites": [
+    "point-3-1"
+  ],
+  "origin": "textbook",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "quantitative-mechanism",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "保留教材的生成模型假设、似然函数与 EM 更新式，围绕理解与迁移目标重排为动机—生成过程—似然—EM—实例—权衡的路径，并补充直觉、对照与检查题。",
+      "estimatedMinutes": 18,
+      "outcomes": [
+        {
+          "id": "explain-generative",
+          "text": "解释 PLSA 作为生成模型如何用文档—主题—词汇两层概率分布生成文档。"
+        },
+        {
+          "id": "formalize-likelihood",
+          "text": "写出文档集似然函数，并说明各因子的含义与作用。"
+        },
+        {
+          "id": "apply-em",
+          "text": "说明用 EM 算法估计 p(z|d) 与 p(w|z) 的 E 步骤与 M 步骤。"
+        },
+        {
+          "id": "evaluate-tradeoffs",
+          "text": "判断 PLSA 相对 LSA 的可解释性优势以及过拟合、主题数难定等局限。"
+        }
+      ],
+      "misconceptions": [
+        "把 PLSA 当作 LSA 的概率改名版，忽略前者是生成模型、后者是矩阵分解。",
+        "认为 EM 能得到全局最优解，忽略它只收敛到局部最优且对初值敏感。",
+        "以为 PLSA 可以像固定参数一样直接为新文档求主题分布，忽略其参数量随文档数线性增长。"
+      ],
+      "modules": [
+        {
+          "id": "intro-motivation",
+          "title": "从 LSA 到概率生成模型",
+          "role": "motivation",
+          "outcomeRefs": [
+            "explain-generative"
+          ],
+          "order": 0
+        },
+        {
+          "id": "generative-process",
+          "title": "生成过程与多项分布",
+          "role": "model-explanation",
+          "outcomeRefs": [
+            "explain-generative",
+            "formalize-likelihood"
+          ],
+          "order": 1
+        },
+        {
+          "id": "likelihood",
+          "title": "文档集似然函数",
+          "role": "derivation",
+          "outcomeRefs": [
+            "formalize-likelihood"
+          ],
+          "order": 2
+        },
+        {
+          "id": "em-estimation",
+          "title": "EM 参数估计",
+          "role": "derivation",
+          "outcomeRefs": [
+            "apply-em"
+          ],
+          "order": 3
+        },
+        {
+          "id": "worked-example",
+          "title": "实例分析",
+          "role": "worked-example",
+          "outcomeRefs": [
+            "formalize-likelihood",
+            "apply-em"
+          ],
+          "order": 4
+        },
+        {
+          "id": "tradeoffs",
+          "title": "优点、局限与过渡",
+          "role": "comparison",
+          "outcomeRefs": [
+            "evaluate-tradeoffs"
+          ],
+          "order": 5
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-generative",
+          "formalize-likelihood",
+          "apply-em",
+          "evaluate-tradeoffs"
+        ],
+        "method": "完成一道生成过程复述题、一道似然函数说明题、一道 EM 更新步骤判断题和一道适用性判断题，并说明依据。",
+        "successCriteria": [
+          "能复述 PLSA 先选主题再选词、重复 N 次生成文档的过程",
+          "能写出文档集似然函数并说明两类待估参数",
+          "能说清 E 步算后验、M 步更新参数的职责划分",
+          "能指出 PLSA 过拟合与主题数难定的根本原因"
+        ],
+        "exerciseBlockId": "model-check",
+        "summaryBlockId": "model-summary",
+        "nextPointId": "point-3-3"
+      }
+    },
+    "blocks": [
+      {
+        "id": "tb-plsa-intro",
+        "moduleId": "intro-motivation",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "PLSA 的提出动机与符号约定",
+        "markdown": "潜在语义分析（LSA）把高维向量空间中的文档和词汇映射到低维主题空间，缓解了词汇歧义对下游任务的影响，但它难以处理一词多义、可解释性较弱。针对这些局限，Hofmann 于 1999 年提出概率潜在语义分析（Probabilistic Latent Semantic Analysis, PLSA）。\n\nPLSA 与 LSA 名字相近，性质却根本不同：PLSA 是概率框架下的**生成模型**，它把文档建模为主题的分布、把主题建模为词汇的分布，因此有更好的可解释性，并在一定程度上能应对一词多义。\n\n本节沿用统一的符号约定：\n\n| 符号 | 含义 |\n|---|---|\n| $\\mathbf{D} = \\{d_1, d_2, \\dots, d_M\\}$ | 包含 $M$ 个文档的文档集 |\n| $d \\in \\mathbf{D}$ | 由词汇构成的文档 |\n| $w$ | 来自大小为 $V$ 的词汇表的词汇 |\n| $z$ | 隐含主题，索引为 $1,2,\\dots,K$ |\n\n接下来围绕两个问题展开：什么是生成模型、PLSA 如何生成文档；以及如何用 EM 算法估计模型参数，最后给出实例并总结优点与局限。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000063"
+              ],
+              "headingPath": [
+                "概率潜在语义分析"
+              ],
+              "lineStart": 1570,
+              "lineEnd": 1581,
+              "assetRefs": [],
+              "excerptSha256": "ecc975502d4e160dd5358750d0a4c21cc6e1cd6282fe7b706488281a69def8e4"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-motivation",
+        "moduleId": "intro-motivation",
+        "depth": "support",
+        "kind": "note",
+        "title": "LSA 与 PLSA 的区别",
+        "markdown": "一个常见混淆是把 PLSA 看成 LSA 的概率改写版。两者的目标相似——都要找出“文档—主题—词汇”的低维结构——但路径不同：\n\n- **LSA** 通过矩阵分解（奇异值分解）得到主题空间，分解结果可能出现负值，削弱了可解释性；\n- **PLSA** 通过概率生成假设把同样的结构表达成“文档的主题分布”与“主题的词汇分布”，这些分布天然非负，可直接解释为概率。\n\n因此 PLSA 的优势主要来自**概率语义**：每个数都是概率，能回答“这篇文档属于某主题的可能性有多大”“这个主题生成某个词的可能性有多大”。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-plsa-intro"
+          ]
+        }
+      },
+      {
+        "id": "tb-generative",
+        "moduleId": "generative-process",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "生成模型与生成主题模型",
+        "markdown": "生成模型（Generative model）是描述数据生成过程的统计模型，它揭示观测数据的概率分布，或据此生成新数据。PLSA 与后文的 LDA 都属于生成模型。\n\n更具体地说，它们属于**生成主题模型**。这类模型假设文档集中每个文档独立生成，文档中每个词汇的生成过程是：先按某个概率分布选出一个隐含主题，再按所选主题的概率分布选出一个词汇。通过最大化文档集的似然函数，就能识别出隐含主题。\n\n教材用两个简单模型对比说明这一思想：\n\n- **一元模型（unigram model）**：假设每个词的出现相互独立且服从同一固定分布，可视为只有一个主题的生成模型。文档 $d$ 由 $w_1,\\dots,w_N$ 组成时，生成概率为 $p(d)=\\prod_{i=1}^{N} p(w_i)$。\n- **一元混合模型（mixture of unigram model）**：假设存在多个主题分布，但每个文档只涉及一个主题。文档的生成分两步：先从主题分布 $p(z)$ 采样一个主题 $z$，再按该主题的词分布 $p(w \\mid z)$ 生成文档，概率为 $p(d)=\\sum_{z} p(z)\\prod_{i=1}^{N} p(w_i \\mid z)$。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000064"
+              ],
+              "headingPath": [
+                "基本原理"
+              ],
+              "lineStart": 1582,
+              "lineEnd": 1583,
+              "assetRefs": [],
+              "excerptSha256": "9c677bea670cc3cb8008167359045849e2b73388ee12d8ecd49aca5c1956f6e7"
+            },
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000065"
+              ],
+              "headingPath": [
+                "■ 什么是生成模型？"
+              ],
+              "lineStart": 1584,
+              "lineEnd": 1596,
+              "assetRefs": [
+                "parts/part-0001/images/3e7af51b9e1c3b7b95646819718e4af11a78767d7b53e08e0aec40f4cb9faaa9.jpg",
+                "parts/part-0001/images/0741cad147cf75dd192ed2429aa63942c001cef15992630ebc67e32e01a904f4.jpg"
+              ],
+              "excerptSha256": "2b4d3b703f6e99a1b7e7942d7b5d85385670a681cd2a12c9df90bdbb5709b698"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-generative-intuition",
+        "moduleId": "generative-process",
+        "depth": "support",
+        "kind": "example",
+        "title": "用“选主题再选词”理解生成过程",
+        "markdown": "可以这样类比：一元混合模型像“整篇文章只订一个选题方向，再从这个方向里挑词”；而 PLSA 更灵活——它允许**同一篇文档里不同位置可以属于不同主题**，每个词各自先抽主题再抽词。\n\n这正是 PLSA 能表达“一篇文档横跨多个主题”的原因，也是它相对于“每文档一个主题”的一元混合模型的扩展。记住这条主线：文档由多个词组成，每个词背后都有一个隐主题，主题是连接文档与词汇的桥梁。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-generative"
+          ]
+        }
+      },
+      {
+        "id": "tb-multinomial",
+        "moduleId": "generative-process",
+        "depth": "core",
+        "kind": "formula",
+        "title": "多项分布",
+        "markdown": "PLSA 用多项分布描述“抽主题”和“抽词汇”这两步。设进行了 $n$ 次独立随机实验，每次有 $k$ 种可能结果 $X_1,\\dots,X_k$，对应概率为 $p_1,\\dots,p_k$。多项分布给出各类结果出现 $x_1,\\dots,x_k$ 次的组合概率，其概率质量函数为：\n\n$$f(x_1,x_2,\\dots,x_k;n,p_1,\\dots,p_k)=\\frac{n!}{x_1!\\,x_2!\\cdots x_k!}\\prod_{i=1}^{K} p_i^{x_i}$$\n\n其中 $\\sum_{i=1}^{k} p_i=1$，$\\sum_{i=1}^{k} x_i=n$，且 $x_i$ 为非负整数。\n\n当 $k=2$ 时，多项分布退化为二项分布（Binomial distribution）。若两种结果概率分别为 $p$ 与 $1-p$，则 $n$ 次实验中出现 $x$ 次与 $n-x$ 次的概率为：\n\n$$f(x;n,p)=\\binom{n}{x} p^{x}(1-p)^{n-x}$$",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000066"
+              ],
+              "headingPath": [
+                "■ 什么是多项分布？"
+              ],
+              "lineStart": 1597,
+              "lineEnd": 1612,
+              "assetRefs": [],
+              "excerptSha256": "aa7a9484adfd26216604cfa62cffa75c76820118c860c7e8a2ff7fc61647913b"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-multinomial-why",
+        "moduleId": "generative-process",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "为什么生成 N 个词要用多项分布",
+        "markdown": "把一篇文档想象成从“主题—词汇”这台机器里独立抽 $N$ 次词：\n\n- 每次抽词的候选集合就是整个词汇表，各词概率之和为 1，正好满足多项分布 $\\sum p_i=1$ 的要求；\n- 各次抽取相互独立，符合教材对 PLSA“文档中各词汇独立生成”的假设；\n- 多次抽取后各词出现的次数，就是文档的词频计数 $n(d_m,w_v)$。\n\n因此多项分布不是额外假设，而是“独立重复地从固定词分布抽样”这一生成过程的自然数学表达。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-multinomial"
+          ]
+        }
+      },
+      {
+        "id": "tb-plsa-generate",
+        "moduleId": "generative-process",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "PLSA 如何生成一个文档",
+        "markdown": "PLSA 假设文档的主题分布与主题的词汇分布都是多项分布，并且各文档之间、文档中各词汇之间的生成过程相互独立。\n\n生成文档 $d$ 中一个词汇的过程是：先按文档 $d$ 的主题分布 $p(z \\mid d)$ 采样得到一个主题（例如 $z_2$），再按该主题的词汇分布 $p(w \\mid z_2)$ 采样得到一个词汇（例如 $w_4$）；重复此过程，直到生成包含 $N$ 个词汇的文档。\n\n其图模型用三种随机变量刻画依赖关系：带阴影的节点是可观测变量——词汇 $w$ 与文档 $d$；空白节点是隐变量——主题 $z$；节点之间的边对应依赖关系 $p(z \\mid d)$ 与 $p(w \\mid z)$。\n\n对单个词汇 $w_n$，它由所有主题共同生成：\n\n$$p(w_n)=\\sum_{k=1}^{K} p(w_n,z_k)=\\sum_{k=1}^{K} p(w_n \\mid z_k)\\,p(z_k)$$",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000067"
+              ],
+              "headingPath": [
+                "■ PLSA 如何生成文档?"
+              ],
+              "lineStart": 1613,
+              "lineEnd": 1644,
+              "assetRefs": [
+                "parts/part-0001/images/2bd967994c524e1b9fe09d7c5b14e9add2308aae2d811b162eb475b94f091353.jpg",
+                "parts/part-0001/images/696489c7e6c892f44d8fc06a901a5bd74a2ab7fe402618fa7d01113f96bb7711.jpg"
+              ],
+              "excerptSha256": "377119a611b7452843e3fc71f1a500c3d27e466e4e1d04be57cf1bd279e189ff"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-doc-likelihood",
+        "moduleId": "likelihood",
+        "depth": "core",
+        "kind": "formula",
+        "title": "文档集似然函数",
+        "markdown": "对长度为 $N_m$ 的文档 $d_m$，把其中每个词的生成概率相乘，并利用 $p(z_k)=p(z_k \\mid d_m)\\,p(d_m)$，可得：\n\n$$p(w_1,\\dots,w_{N_m})=\\prod_{n=1}^{N_m}\\sum_{k=1}^{K} p(w_n \\mid z_k)\\,p(z_k \\mid d_m)\\,p(d_m)$$\n\n按词汇表统计词频后，同一词 $w_v$ 出现 $n(d_m,w_v)$ 次，于是文档生成概率改写为：\n\n$$p(d_m)=\\prod_{v=1}^{V}\\Big(\\sum_{k=1}^{K} p(w_v \\mid z_k)\\,p(z_k \\mid d_m)\\,p(d_m)\\Big)^{n(d_m,w_v)}$$\n\n整个文档集 $\\mathbf{D}$（含 $M$ 个文档）的似然函数为各文档概率的乘积：\n\n$$p(\\mathbf{D})=\\prod_{m=1}^{M}\\prod_{v=1}^{V}\\Big(\\sum_{k=1}^{K} p(w_v \\mid z_k)\\,p(z_k \\mid d_m)\\Big)^{n(d_m,w_v)}\\cdot\\prod_{m=1}^{M} p(d_m)^{N_m}$$\n\n这里 $n(d_m,w_v)$ 表示文档 $d_m$ 中词 $w_v$ 出现的次数，$\\sum_{v=1}^{V} n(d_m,w_v)=N_m$。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000067"
+              ],
+              "headingPath": [
+                "■ PLSA 如何生成文档?"
+              ],
+              "lineStart": 1613,
+              "lineEnd": 1644,
+              "assetRefs": [
+                "parts/part-0001/images/2bd967994c524e1b9fe09d7c5b14e9add2308aae2d811b162eb475b94f091353.jpg",
+                "parts/part-0001/images/696489c7e6c892f44d8fc06a901a5bd74a2ab7fe402618fa7d01113f96bb7711.jpg"
+              ],
+              "excerptSha256": "377119a611b7452843e3fc71f1a500c3d27e466e4e1d04be57cf1bd279e189ff"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-plsa-roles",
+        "moduleId": "likelihood",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "两类参数与独立性假设",
+        "markdown": "似然函数里真正需要估计的未知量只有两类：\n\n- $p(z_k \\mid d_m)$：**文档—主题**分布，共 $M\\times K$ 个；\n- $p(w_v \\mid z_k)$：**主题—词汇**分布，共 $K\\times V$ 个。\n\n$p(d_m)$ 只与文档本身有关，与这两类参数无关，因此求参数时可以先把含 $p(d_m)$ 的项当作常数忽略。独立性假设（文档独立、词独立）让总似然能写成连乘，取对数后变成求和，这正是随后用 EM 算法求解的基础。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-plsa-generate",
+            "tb-doc-likelihood"
+          ]
+        }
+      },
+      {
+        "id": "tb-em-concept",
+        "moduleId": "em-estimation",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "从最大似然到 EM 算法",
+        "markdown": "给定观测数据和分布类型，可以用最大似然估计（MLE）求参数。例如已知身高服从正态分布，可用 MLE 估计均值与标准差。但如果数据里缺少性别这类隐信息，要同时估计男生与女生两套分布参数，MLE 就无能为力——这时需要期望最大化（Expectation Maximization, EM）算法。\n\nEM 由 Dempster、Laird、Rubin 于 1977 年提出，能在存在隐变量时估计概率模型参数；原文把这种情形称为“观测数据为不完整数据”。\n\nEM 的基本思想是交替执行两步：先计算隐变量的后验概率（E 步骤），再通过最大化似然函数更新参数（M 步骤），迭代直到参数收敛。E 步骤借助 Jensen 不等式构造对数似然函数的下界。\n\n**Jensen 不等式**：若 $f$ 为凸函数、$X$ 为随机变量，则 $\\mathbf{E}[f(X)]\\ge f(\\mathbf{E}[X])$；若 $f$ 为凹函数，则不等式反向。等号成立有两种情况：$X$ 为常数，或 $f$ 为线性函数。对数函数 $\\ln x$ 的二阶导 $f''(x)=-1/x^2<0$ 恒为负，是凹函数，故 $\\mathbf{E}[\\ln X]\\le\\ln(\\mathbf{E}[X])$。EM 正是用这一结论把对数似然“抬”出一个可优化的下界。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000068"
+              ],
+              "headingPath": [
+                "基于 EM 算法的参数估计"
+              ],
+              "lineStart": 1645,
+              "lineEnd": 1646,
+              "assetRefs": [],
+              "excerptSha256": "161db310aa25c87ea447e820ee89eb6dc3361946f9c65b372d920a71a19ea556"
+            },
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000069"
+              ],
+              "headingPath": [
+                "■ 什么是期望最大化算法？"
+              ],
+              "lineStart": 1647,
+              "lineEnd": 1681,
+              "assetRefs": [
+                "parts/part-0001/images/9068c0d53d970a3415db996d891d2c97a08b45d041306485b89a332338ee7858.jpg"
+              ],
+              "excerptSha256": "1ee8992b0803e3384eba4115f4e463911393456ea1865a4233c52a77915ff388"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-em-why",
+        "moduleId": "em-estimation",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "为什么需要下界",
+        "markdown": "直接对含隐变量的对数似然求导很难，因为对数里面套着对隐变量的求和（$\\log\\sum_z$）。EM 的技巧是：\n\n1. 用当前参数猜测隐变量的分布 $Q_i(z_i)$；\n2. 用 Jensen 不等式把 $\\log\\sum_z$ 变成 $\\sum_z Q_i(z_i)\\log(\\cdot)$ 的形式，得到一个永远不会超过真实对数似然的下界；\n3. 抬高这个下界就等于间接抬高真实似然。\n\n所以 E 步骤不是“求精确解”，而是“在当前参数下给隐变量一个最合理的后验估计，让下界尽量贴近真实值”。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-em-concept"
+          ]
+        }
+      },
+      {
+        "id": "tb-em-card",
+        "moduleId": "em-estimation",
+        "depth": "core",
+        "kind": "formula",
+        "title": "EM 算法的两步",
+        "markdown": "设观测数据为 $x_1,\\dots,x_n$，隐变量为 $z_1,\\dots,z_n$，待求参数为 $\\theta$。算法步骤如下：\n\n- **初始化**：随机初始化参数 $\\theta$；\n- **E 步骤**：用对数似然函数的下界函数计算 $z_i$ 的分布 $Q_i$：\n\n$$Q_i(z_i)=p(z_i \\mid x_i,\\theta)$$\n\n- **M 步骤**：最大化下界函数，求解新参数：\n\n$$\\theta=\\arg\\max_{\\theta}\\sum_{i=1}^{n}\\sum_{z_i} Q_i(z_i)\\log\\frac{p(x_i,z_i \\mid \\theta)}{Q_i(z_i)}$$\n\n迭代执行 E 步骤与 M 步骤，直到 $\\theta$ 收敛。\n\n下界取到最大值的条件是 Jensen 不等式取等号，即 $\\frac{p(x_i,z_i \\mid \\theta)}{Q_i(z_i)}$ 为常数，由此解出 $Q_i(z_i)=p(z_i \\mid x_i,\\theta)$，这正是把隐变量的后验概率作为 E 步骤的 $Q$。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000070"
+              ],
+              "headingPath": [
+                "知识卡片 3.3 — 期望最大化 (Expectation Maximization, EM) 算法."
+              ],
+              "lineStart": 1682,
+              "lineEnd": 1719,
+              "assetRefs": [],
+              "excerptSha256": "e269524febc122360775836d2b2803c1051c5d99886c36b69d190215d3eeaf01"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-em-steps",
+        "moduleId": "em-estimation",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "E 步与 M 步各自在做什么",
+        "markdown": "一句话区分两步：\n\n- **E 步**固定参数，算“在当前参数下每个隐变量取各值的概率”，即后验 $Q_i(z_i)$；\n- **M 步**固定 $Q_i$，把下界当作关于参数的普通函数求极值，更新参数。\n\n两步交替，每一步都不降低对数似然，因此似然单调不降、最终收敛。注意：这只保证收敛到一个**局部**最优，结果依赖初值——这一点后面在实例与局限中会再次点明。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-em-card"
+          ]
+        }
+      },
+      {
+        "id": "tb-plsa-em-update",
+        "moduleId": "em-estimation",
+        "depth": "core",
+        "kind": "formula",
+        "title": "用 EM 估计 PLSA 参数",
+        "markdown": "把 EM 套到 PLSA 上。忽略与参数无关的 $\\sum_m N_m\\log p(d_m)$ 后，对数似然为：\n\n$$\\log p(\\mathbf{D})=\\sum_{m=1}^{M}\\sum_{v=1}^{V} n(d_m,w_v)\\log\\sum_{k=1}^{K} p(w_v \\mid z_k)\\,p(z_k \\mid d_m)$$\n\n**E 步骤**：求隐变量 $z_k$ 的后验分布，即某个词由各主题生成的概率：\n\n$$Q_{m,v}(z_k)=\\frac{p(w_v \\mid z_k)\\,p(z_k \\mid d_m)}{\\sum_{k=1}^{K} p(w_v \\mid z_k)\\,p(z_k \\mid d_m)}$$\n\n**M 步骤**：把 $Q_{m,v}(z_k)$ 当常数代入下界，用 Lagrange 乘数法处理“概率和为 1”的约束，得到两组更新式：\n\n$$p(z_k \\mid d_m)=\\frac{\\sum_{v=1}^{V} n(d_m,w_v)\\,Q_{m,v}(z_k)}{N_m}$$\n\n$$p(w_v \\mid z_k)=\\frac{\\sum_{m=1}^{M} n(d_m,w_v)\\,Q_{m,v}(z_k)}{\\sum_{v=1}^{V}\\sum_{m=1}^{M} n(d_m,w_v)\\,Q_{m,v}(z_k)}$$\n\n迭代执行 E、M 两步直到收敛，最终得到 $M\\times K$ 个“文档—主题”分布参数与 $K\\times V$ 个“主题—词汇”分布参数。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000071"
+              ],
+              "headingPath": [
+                "■ 如何估计 $p(z \\mid d)$ 与 $p(w \\mid z)$ ?"
+              ],
+              "lineStart": 1720,
+              "lineEnd": 1791,
+              "assetRefs": [],
+              "excerptSha256": "4e0791edf4a3e85f599fbc9e324520b444430ecdbd4df9fa09f2ae27c1a7be17"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-em-update-intuition",
+        "moduleId": "em-estimation",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "更新式的直觉：按归属加权计数",
+        "markdown": "两条 M 步更新式其实都是“加权计数再归一化”：\n\n- 对 $p(z_k \\mid d_m)$：把文档 $d_m$ 里每个词的出现次数 $n(d_m,w_v)$ 按“它属于主题 $k$ 的概率” $Q_{m,v}(z_k)$ 加权求和，再除以文档总词数 $N_m$，得到文档在各主题上的占比。\n- 对 $p(w_v \\mid z_k)$：把词 $w_v$ 在各文档中的出现次数按归属概率加权求和，再除以所有词在该主题下的加权总数，得到主题在各词汇上的占比。\n\nE 步负责“把每个词的出现软分配给各主题”，M 步负责“按软分配重新统计比例”。两者互为表里，迭代推进。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-plsa-em-update"
+          ]
+        }
+      },
+      {
+        "id": "tb-example",
+        "moduleId": "worked-example",
+        "depth": "core",
+        "kind": "example",
+        "title": "实例：五个文档、两个主题",
+        "markdown": "用五个短文档演示 PLSA：\n\n- $d_1$：达芬奇的代表作包括《蒙娜丽莎》。\n- $d_2$：大卫像是文艺复兴时期米开朗基罗的代表作。\n- $d_3$：米开朗基罗、达芬奇是文艺复兴时期的艺术领域代表性人物。\n- $d_4$：电影是科技与艺术相结合的产物。\n- $d_5$：不少科幻电影中的科技已经成为现实。\n\n词汇表为：达芬奇、代表作、文艺复兴、米开朗基罗、艺术、电影、科技、科幻（$V=8$）。文档集可表示为 $5\\times 8$ 矩阵，元素是词汇在文档中出现的次数。\n\n设主题数 $K=2$，先对 $2\\times 5 + 2\\times 8$ 个参数随机初始化并归一化，再用 E 步、M 步以及更新式迭代求解。收敛后得到两个矩阵：文档的主题分布与主题的词汇分布。\n\n结果解读：前三个文档由第一个主题主导，可标记为“文艺复兴的代表性人物”；后两个文档完全属于第二个主题，可标记为“电影”。第一个主题中达芬奇、代表作、文艺复兴、米开朗基罗权重较大，第二个主题中艺术、电影、科技、科幻权重较大。\n\n需要注意：EM 只能收敛到局部最优，对初值敏感，因此每次随机初始化后的求解结果通常并不一致。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000072"
+              ],
+              "headingPath": [
+                "一个实例"
+              ],
+              "lineStart": 1792,
+              "lineEnd": 1816,
+              "assetRefs": [
+                "parts/part-0001/images/877477b29f40b132c0f8e2d08a83b767bc5476dddb09c03793605ec605b243a2.jpg"
+              ],
+              "excerptSha256": "109061beea0034f0edb3a4ff934c87c3dcfa7afdfdd9146ae865ad601f347400"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-example-read",
+        "moduleId": "worked-example",
+        "depth": "support",
+        "kind": "note",
+        "title": "如何阅读结果矩阵",
+        "markdown": "把结果当作两张“比例表”来读：\n\n- **文档—主题矩阵**（$5\\times 2$）：每一行的两个数加起来为 1，表示该文档的主题构成；某行接近 $(1,0)$ 说明该文档几乎只讲一个主题。\n- **主题—词汇矩阵**（$2\\times 8$）：每一行的 8 个数加起来为 1，表示该主题下各词的概率；数值大的词就是这个主题的“关键词”。\n\n这也解释了为什么 PLSA 可解释性强：我们能把抽象的“主题 1”直接命名成“文艺复兴的代表性人物”，因为它的高权重词都是相关人名与概念。随机初始化导致结果不稳定，则提醒我们换种子可能得到不同但同样合理的主题划分。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-example"
+          ]
+        }
+      },
+      {
+        "id": "tb-advantages",
+        "moduleId": "tradeoffs",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "PLSA 的优点",
+        "markdown": "PLSA 的主要优点有三：\n\n- **无监督学习**：无需人工标注，模型自动推断文档中的隐含主题。\n- **性能提升**：多数情况下，PLSA 相对 LSA 有更明显的效果提升。\n- **较强可解释性**：一方面 PLSA 用概率模型刻画“文档—主题”“主题—词汇”的关系，比基于矩阵分解的模型更可解释；另一方面文档主题分布与主题词汇分布都非负，而 LSA 由奇异值分解得到的线性关系可能出现负号，削弱可解释性。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000073"
+              ],
+              "headingPath": [
+                "优点与局限性"
+              ],
+              "lineStart": 1817,
+              "lineEnd": 1818,
+              "assetRefs": [],
+              "excerptSha256": "d98d600217e69ef024d457a4b1ffb98f9d97e428f57f79c1f7657347fb0cc23d"
+            },
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000074"
+              ],
+              "headingPath": [
+                "■ 优点"
+              ],
+              "lineStart": 1819,
+              "lineEnd": 1826,
+              "assetRefs": [],
+              "excerptSha256": "4fb91506b1ffe57ea1c88920a852966a37089ca95362479127de2e0c29fd2875"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-advantage-compare",
+        "moduleId": "tradeoffs",
+        "depth": "support",
+        "kind": "comparison",
+        "title": "与 LSA 对照看可解释性",
+        "markdown": "| 维度 | LSA | PLSA |\n|---|---|---|\n| 建模方式 | 矩阵分解（SVD） | 概率生成模型 |\n| 中间表示 | 低维“主题”向量，可能含负值 | 非负概率分布 |\n| 可解释性 | 较弱，负值难解释 | 较强，可直接命名主题 |\n| 多义处理 | 有限 | 一定程度上可应对一词多义 |\n\n这张对照表说明：PLSA 的“概率”不是修辞，而是把每个数值都约束成可解释的比例，从而使主题命名、词权重解释都变得自然。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-advantages"
+          ]
+        }
+      },
+      {
+        "id": "tb-limits",
+        "moduleId": "tradeoffs",
+        "depth": "core",
+        "kind": "warning",
+        "title": "PLSA 的局限",
+        "markdown": "PLSA 有两个突出问题：\n\n- **容易过拟合**：待求解参数共 $(K-1)\\times M + K\\times(V-1)$ 个。式中“$K-1$”是因为文档中 $K$ 个主题概率之和为 1，可省去一个；“$V-1$”同理。参数量随文档数 $M$ 线性增长，因此容易过拟合。\n- **主题数难确定**：与 LSA、LDA 一样，PLSA 需要人工指定主题数 $K$，而合适的 $K$ 难以确定，过多或过少都会影响性能。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000075"
+              ],
+              "headingPath": [
+                "■ 局限性"
+              ],
+              "lineStart": 1827,
+              "lineEnd": 1832,
+              "assetRefs": [],
+              "excerptSha256": "864f427ae678b34b505a31fcd31a9aae6705077a0e7091bc4708211c1f01c6af"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-limits-bridge",
+        "moduleId": "tradeoffs",
+        "depth": "support",
+        "kind": "note",
+        "title": "从局限到下一节 LDA",
+        "markdown": "两个局限指向同一个根源：PLSA 把 $p(z \\mid d)$ 与 $p(w \\mid z)$ 当作**固定参数**去估计。\n\n- 参数随文档数线性增长，导致过拟合；\n- 对新文档而言，$p(z \\mid d_{\\text{new}})$ 没有被“学习”过，无法直接求解主题分布。\n\n下一节 LDA 的处理办法是：不再把这两个分布当常量，而是把它们当作服从 Dirichlet 先验的**随机变量**。这样既可用先验缓解过拟合，又能为任意新文档推断主题分布，并带来每个文档只关注少数主题的稀疏性。理解 PLSA 的这两处短板，就理解了 LDA 出场的原因。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-limits"
+          ]
+        }
+      },
+      {
+        "id": "model-check",
+        "moduleId": "tradeoffs",
+        "depth": "support",
+        "kind": "exercise",
+        "title": "随堂检查",
+        "markdown": "**练习 1（机制）** 在 PLSA 的一次 EM 迭代中，E 步计算的是哪个量？它为什么被称为“后验”？\n\n**练习 2（判断）** 某同学说：“PLSA 只要多迭代几次就能保证找到全局最优的主题划分。”这句话对吗？说明理由。\n\n**练习 3（应用）** 一个新文档不在训练文档集里，直接用 PLSA 训练出的两套分布能否马上得到它的文档—主题分布？为什么？这提示 LDA 做了怎样的改进？\n\n参考答案要点：1）E 步计算 $Q_{m,v}(z_k)=p(z_k \\mid d_m,w_v)$，即给定文档和词后主题的后验概率；2）不对，EM 只收敛到局部最优且依赖初值；3）PLSA 把 $p(z \\mid d)$ 当固定参数，新文档未参与训练故不能直接求其主题分布，LDA 改用 Dirichlet 先验作为随机变量来支持新文档推断。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-plsa-em-update",
+            "tb-limits"
+          ]
+        }
+      },
+      {
+        "id": "model-summary",
+        "moduleId": "tradeoffs",
+        "depth": "support",
+        "kind": "summary",
+        "title": "本节小结",
+        "markdown": "- **定位**：PLSA 是概率框架下的生成主题模型，把文档表示为主题分布、主题表示为词汇分布，用概率而非矩阵分解解释“文档—主题—词汇”结构。\n- **生成过程**：每个词先按 $p(z \\mid d)$ 抽主题，再按 $p(w \\mid z)$ 抽词，重复 $N$ 次生成文档；两项分布都是多项分布。\n- **参数估计**：以文档集似然为目标，用 EM 迭代；E 步算主题后验 $Q_{m,v}(z_k)$，M 步按加权计数归一化更新 $p(z \\mid d)$ 与 $p(w \\mid z)$。\n- **取舍**：优点是无需标注、相对 LSA 性能与可解释性更好；局限是参数量随文档数线性增长易过拟合、主题数难定，从而引出下一节的 LDA。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-plsa-intro",
+            "tb-doc-likelihood",
+            "tb-plsa-em-update",
+            "tb-limits"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "plsa-em-check",
+        "type": "formative-check",
+        "title": "EM 迭代与适用性自测",
+        "anchorBlockId": "model-check",
+        "moduleId": "tradeoffs",
+        "depth": "support",
+        "outcomeRefs": [
+          "apply-em",
+          "evaluate-tradeoffs"
+        ],
+        "learningPurpose": "检查学习者能否说清 E 步与 M 步的职责，并判断 PLSA 的局部最优与新文档推断限制。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "tb-plsa-em-update",
+            "tb-limits"
+          ]
+        },
+        "config": {
+          "attempts": 2
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "请写出 PLSA 中 E 步计算的后验量，并说明 EM 为什么只保证局部最优；再解释 PLSA 为何难以为新文档直接求主题分布，以及 LDA 如何改进。"
+        }
+      }
+    ]
+  },
+  "subtitle": "主题模型",
+  "clusterId": "chapter-3",
+  "clusterIds": [
+    "chapter-3"
+  ],
+  "role": "branch",
+  "related": [],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000063"
+      ],
+      "headingPath": [
+        "概率潜在语义分析"
+      ],
+      "lineStart": 1570,
+      "lineEnd": 1581,
+      "assetRefs": [],
+      "excerptSha256": "ecc975502d4e160dd5358750d0a4c21cc6e1cd6282fe7b706488281a69def8e4"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000064"
+      ],
+      "headingPath": [
+        "基本原理"
+      ],
+      "lineStart": 1582,
+      "lineEnd": 1583,
+      "assetRefs": [],
+      "excerptSha256": "9c677bea670cc3cb8008167359045849e2b73388ee12d8ecd49aca5c1956f6e7"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000065"
+      ],
+      "headingPath": [
+        "■ 什么是生成模型？"
+      ],
+      "lineStart": 1584,
+      "lineEnd": 1596,
+      "assetRefs": [
+        "parts/part-0001/images/3e7af51b9e1c3b7b95646819718e4af11a78767d7b53e08e0aec40f4cb9faaa9.jpg",
+        "parts/part-0001/images/0741cad147cf75dd192ed2429aa63942c001cef15992630ebc67e32e01a904f4.jpg"
+      ],
+      "excerptSha256": "2b4d3b703f6e99a1b7e7942d7b5d85385670a681cd2a12c9df90bdbb5709b698"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000066"
+      ],
+      "headingPath": [
+        "■ 什么是多项分布？"
+      ],
+      "lineStart": 1597,
+      "lineEnd": 1612,
+      "assetRefs": [],
+      "excerptSha256": "aa7a9484adfd26216604cfa62cffa75c76820118c860c7e8a2ff7fc61647913b"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000067"
+      ],
+      "headingPath": [
+        "■ PLSA 如何生成文档?"
+      ],
+      "lineStart": 1613,
+      "lineEnd": 1644,
+      "assetRefs": [
+        "parts/part-0001/images/2bd967994c524e1b9fe09d7c5b14e9add2308aae2d811b162eb475b94f091353.jpg",
+        "parts/part-0001/images/696489c7e6c892f44d8fc06a901a5bd74a2ab7fe402618fa7d01113f96bb7711.jpg"
+      ],
+      "excerptSha256": "377119a611b7452843e3fc71f1a500c3d27e466e4e1d04be57cf1bd279e189ff"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000068"
+      ],
+      "headingPath": [
+        "基于 EM 算法的参数估计"
+      ],
+      "lineStart": 1645,
+      "lineEnd": 1646,
+      "assetRefs": [],
+      "excerptSha256": "161db310aa25c87ea447e820ee89eb6dc3361946f9c65b372d920a71a19ea556"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000069"
+      ],
+      "headingPath": [
+        "■ 什么是期望最大化算法？"
+      ],
+      "lineStart": 1647,
+      "lineEnd": 1681,
+      "assetRefs": [
+        "parts/part-0001/images/9068c0d53d970a3415db996d891d2c97a08b45d041306485b89a332338ee7858.jpg"
+      ],
+      "excerptSha256": "1ee8992b0803e3384eba4115f4e463911393456ea1865a4233c52a77915ff388"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000070"
+      ],
+      "headingPath": [
+        "知识卡片 3.3 — 期望最大化 (Expectation Maximization, EM) 算法."
+      ],
+      "lineStart": 1682,
+      "lineEnd": 1719,
+      "assetRefs": [],
+      "excerptSha256": "e269524febc122360775836d2b2803c1051c5d99886c36b69d190215d3eeaf01"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000071"
+      ],
+      "headingPath": [
+        "■ 如何估计 $p(z \\mid d)$ 与 $p(w \\mid z)$ ?"
+      ],
+      "lineStart": 1720,
+      "lineEnd": 1791,
+      "assetRefs": [],
+      "excerptSha256": "4e0791edf4a3e85f599fbc9e324520b444430ecdbd4df9fa09f2ae27c1a7be17"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000072"
+      ],
+      "headingPath": [
+        "一个实例"
+      ],
+      "lineStart": 1792,
+      "lineEnd": 1816,
+      "assetRefs": [
+        "parts/part-0001/images/877477b29f40b132c0f8e2d08a83b767bc5476dddb09c03793605ec605b243a2.jpg"
+      ],
+      "excerptSha256": "109061beea0034f0edb3a4ff934c87c3dcfa7afdfdd9146ae865ad601f347400"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000073"
+      ],
+      "headingPath": [
+        "优点与局限性"
+      ],
+      "lineStart": 1817,
+      "lineEnd": 1818,
+      "assetRefs": [],
+      "excerptSha256": "d98d600217e69ef024d457a4b1ffb98f9d97e428f57f79c1f7657347fb0cc23d"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000074"
+      ],
+      "headingPath": [
+        "■ 优点"
+      ],
+      "lineStart": 1819,
+      "lineEnd": 1826,
+      "assetRefs": [],
+      "excerptSha256": "4fb91506b1ffe57ea1c88920a852966a37089ca95362479127de2e0c29fd2875"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000075"
+      ],
+      "headingPath": [
+        "■ 局限性"
+      ],
+      "lineStart": 1827,
+      "lineEnd": 1832,
+      "assetRefs": [],
+      "excerptSha256": "864f427ae678b34b505a31fcd31a9aae6705077a0e7091bc4708211c1f01c6af"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    2831,
+    2041
+  ],
+  "scale": 0.97
+}

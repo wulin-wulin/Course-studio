@@ -1,0 +1,570 @@
+{
+  "id": "point-4-7",
+  "title": "词嵌入：ELMo",
+  "shortSummary": "用双向语言模型为词生成随上下文变化的动态表示，缓解静态词向量的一词多义问题。",
+  "keyTerms": [
+    "ELMo",
+    "双向语言模型",
+    "上下文表示",
+    "动态词向量"
+  ],
+  "animationType": "contextualEmbedding",
+  "animationSuggestion": "选择 spring 所在的句子，逐词推进前向与后向 LSTM 隐藏状态，最后展示各层隐藏状态按权重合成该词的 ELMo 向量，并对比三句中 spring 的向量差异。",
+  "difficulty": "进阶",
+  "importance": 0.85,
+  "prerequisites": [
+    "point-4-4",
+    "point-4-5",
+    "point-4-6"
+  ],
+  "origin": "textbook",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "quantitative-mechanism-evaluation",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "保留教材的定义、公式、数值与适用边界，围绕理解与迁移目标补充直觉、自测与任务用法，并把 Word2vec、GloVe 与 ELMo 的比较整理为统一维度。",
+      "estimatedMinutes": 16,
+      "outcomes": [
+        {
+          "id": "explain-context-limitation",
+          "text": "解释静态词向量为何无法区分一词多义，以及 ELMo 用上下文动态表示解决该问题的思路。"
+        },
+        {
+          "id": "explain-bilm-architecture",
+          "text": "说明 ELMo 的输入层、双向 LSTM 层与 softmax 层的结构，以及前向与后向隐藏状态的含义。"
+        },
+        {
+          "id": "explain-embedding-generation",
+          "text": "解释 ELMo 如何用各层隐藏状态加权和生成词嵌入，并说清缩放参数与任务相关权重的作用。"
+        },
+        {
+          "id": "evaluate-usage-limits",
+          "text": "说明 ELMo 下游特征提取的冻结用法，并评价它相较静态词嵌入的优势与局限。"
+        }
+      ],
+      "misconceptions": [
+        "认为 ELMo 完全取代了静态词向量；实际上输入层仍使用 Word2vec 或 GloVe 等静态词嵌入，上下文信息来自其上的双向 LSTM 各层。",
+        "把一个词的 ELMo 向量当作固定不变；实际上它依赖上下文，下游任务的缩放参数与各层权重也会让最终向量随任务变化。",
+        "把双向 LSTM 的作用理解为简单平均前后隐藏状态；ELMo 是按 softmax 归一化权重对各层隐藏状态做加权和。"
+      ],
+      "modules": [
+        {
+          "id": "context-problem",
+          "title": "从一词多义到动态表示",
+          "role": "motivation",
+          "description": "以 spring 的三句例句引出静态词向量的局限。",
+          "outcomeRefs": [
+            "explain-context-limitation"
+          ],
+          "order": 0
+        },
+        {
+          "id": "bilm-architecture",
+          "title": "双向语言模型架构",
+          "role": "core-explanation",
+          "description": "拆解输入层、双向 LSTM 层与 softmax 层。",
+          "outcomeRefs": [
+            "explain-bilm-architecture",
+            "explain-context-limitation"
+          ],
+          "order": 1
+        },
+        {
+          "id": "training-objective",
+          "title": "双向训练目标",
+          "role": "quantitative",
+          "description": "说明前向与后向语言模型的对数似然损失之和。",
+          "outcomeRefs": [
+            "explain-bilm-architecture"
+          ],
+          "order": 2
+        },
+        {
+          "id": "embedding-generation",
+          "title": "多层加权生成词嵌入",
+          "role": "quantitative",
+          "description": "讲解隐藏状态拼接、加权和与任务相关参数及下游用法。",
+          "outcomeRefs": [
+            "explain-embedding-generation",
+            "evaluate-usage-limits"
+          ],
+          "order": 3
+        },
+        {
+          "id": "usage-limits",
+          "title": "使用方式、比较与局限",
+          "role": "application-evaluation",
+          "description": "整理优势、局限并与 Word2vec、GloVe 做统一维度比较。",
+          "outcomeRefs": [
+            "evaluate-usage-limits"
+          ],
+          "order": 4
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-context-limitation",
+          "explain-bilm-architecture",
+          "explain-embedding-generation",
+          "evaluate-usage-limits"
+        ],
+        "method": "完成 spring 例句的自测并说明理由。",
+        "successCriteria": [
+          "能区分输入层静态分量与高层上下文相关分量",
+          "能说清冻结参数与只学任务权重的下游用法",
+          "能给出至少一条 ELMo 的局限"
+        ],
+        "exerciseBlockId": "model-check",
+        "summaryBlockId": "model-summary",
+        "nextPointId": "point-4-8"
+      }
+    },
+    "blocks": [
+      {
+        "id": "tb-problem",
+        "moduleId": "context-problem",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "静态词向量的一词多义问题",
+        "markdown": "Word2vec、GloVe 等词嵌入模型学到的词向量是**静态**的：同一个词在所有上下文中都对应同一个向量。教材以 spring 为例，它在下面三句中分别表示“春天”“弹簧”“泉水”，语义差别很大，但静态词向量完全相同：\n\n```txt\ns1: The flowers bloom beautifully in the spring.\ns2: The mattress has a broken spring that needs to be replaced.\ns3: They found a natural spring while hiking in the mountains.\n```\n\n忽略上下文对词义的影响会严重影响下游任务性能。ELMo（Embeddings from Language Models）正是为解决这一问题而提出的上下文感知动态词嵌入。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000145"
+              ],
+              "headingPath": [
+                "词嵌入：ELMo"
+              ],
+              "lineStart": 3639,
+              "lineEnd": 3650,
+              "assetRefs": [],
+              "excerptSha256": "5d006c369f6b4c09f25daf7ec62fd20210166a74508cc83c2d2b7329e131b808"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-why-dynamic",
+        "moduleId": "context-problem",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "为什么表示要随上下文变化",
+        "markdown": "静态词向量把 spring 压缩成一个点，无法区分三种词义；下游任务若依赖词义区分（如词义消歧、问答、机器翻译），就会收到误导性信号。ELMo 的思路是：先保留静态词向量作为起点，再用双向 LSTM 让每个词的表示吸收左右上下文，于是同一个词在不同句子中得到不同向量。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-problem"
+          ]
+        }
+      },
+      {
+        "id": "tb-overview",
+        "moduleId": "bilm-architecture",
+        "depth": "support",
+        "kind": "note",
+        "title": "工作原理的组织",
+        "markdown": "ELMo 的工作原理按**模型架构**、**损失函数**与**词嵌入生成**三个部分展开：先说明网络如何构造并前向、后向处理序列，再给出训练目标，最后说明如何把各层隐藏状态组合成最终词嵌入。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000146"
+              ],
+              "headingPath": [
+                "工作原理"
+              ],
+              "lineStart": 3651,
+              "lineEnd": 3652,
+              "assetRefs": [],
+              "excerptSha256": "8b58f3742e59d7c1776c8a06c6854d287967f5047e5b222ce3a0e36e4772b6f9"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-architecture",
+        "moduleId": "bilm-architecture",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "模型架构",
+        "markdown": "ELMo 的核心思想是利用双向语言模型（BiLM）学习词汇的上下文表示，模型包含三个部分：\n\n1. **输入层**：把词序列 $\\{w_1,w_2,\\ldots,w_n\\}$ 转换为初始词嵌入 $\\{x_1,x_2,\\ldots,x_n\\}$，这一步可由 Word2vec 或 GloVe 等静态词嵌入方法完成。\n2. **双向 LSTM 层**：由一个前向 LSTM 与一个后向 LSTM 组成，分别按正向与后向处理序列，生成前向与后向隐藏状态：\n\n$$\\overrightarrow{h}_i = \\mathrm{LSTM}_{\\text{forward}}\\left(x_i, \\overrightarrow{h}_{i-1}\\right), \\quad \\overleftarrow{h}_i = \\mathrm{LSTM}_{\\text{backward}}\\left(x_i, \\overleftarrow{h}_{i+1}\\right)$$\n\n  多层堆叠时，第 $j$ 层词 $i$ 的前向与后向隐藏状态记为 $\\overrightarrow{h}_{i,j}$ 与 $\\overleftarrow{h}_{i,j}$。\n3. **softmax 层**：根据最上层 LSTM 在词 $i$ 处的隐藏状态，预测下一个词（前向预测 $w_{i+1}$）或前一个词（后向预测 $w_{i-1}$）。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000147"
+              ],
+              "headingPath": [
+                "■ 模型架构"
+              ],
+              "lineStart": 3653,
+              "lineEnd": 3673,
+              "assetRefs": [
+                "parts/part-0002/images/ff53405e1b75387448399c77a2e2c8bf9034e2c1b7aec8fe8d406115b8ac276b.jpg"
+              ],
+              "excerptSha256": "c3efc46282883bd67e2f0504aa55375c206fbbc638edb47f234f5cb94d33cda8"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-arch-intuition",
+        "moduleId": "bilm-architecture",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "双向阅读的直觉",
+        "markdown": "可以把双向 LSTM 理解为两个人同时读同一句话：一个人从左往右读，一个人从右往左读。每读到一个词，两人各自更新自己的“理解状态”，即前向与后向隐藏状态。ELMo 既保留每一层每一步的理解，又在最后把它们加权组合，因此同一个词在不同句子、不同层级上都可能得到不同的上下文表示。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-architecture"
+          ]
+        }
+      },
+      {
+        "id": "tb-loss",
+        "moduleId": "training-objective",
+        "depth": "core",
+        "kind": "formula",
+        "title": "损失函数",
+        "markdown": "ELMo 的损失函数是前向语言模型与后向语言模型对数似然损失之和：\n\n$$\\sum_{i=1}^{n}\\left(\\log p\\left(t_i \\mid t_1,\\ldots,t_{i-1};\\Theta_x,\\overrightarrow{\\Theta},\\Theta_s\\right) + \\log p\\left(t_i \\mid t_{i+1},\\ldots,t_n;\\Theta_x,\\overleftarrow{\\Theta},\\Theta_s\\right)\\right)$$\n\n需要学习的参数包括词表示 $\\Theta_x$、softmax 层参数 $\\Theta_s$，以及前向 LSTM 参数 $\\overrightarrow{\\Theta}$ 与后向 LSTM 参数 $\\overleftarrow{\\Theta}$。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000148"
+              ],
+              "headingPath": [
+                "■ 损失函数"
+              ],
+              "lineStart": 3674,
+              "lineEnd": 3683,
+              "assetRefs": [],
+              "excerptSha256": "1a707a9f9a9277ccaf6f132d15e780f447f6100126eb27b810ce38493fdf742f"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-loss-explain",
+        "moduleId": "training-objective",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "双向目标在做什么",
+        "markdown": "双向目标可以理解为同时训练两个预测器：前向预测器在只看到 $t_1,\\ldots,t_{i-1}$ 时预测 $t_i$，后向预测器在只看到 $t_{i+1},\\ldots,t_n$ 时预测 $t_i$。两者对数似然相加作为整体损失，使隐藏状态同时编码左侧与右侧的上下文信息。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-loss"
+          ]
+        }
+      },
+      {
+        "id": "tb-embedding",
+        "moduleId": "embedding-generation",
+        "depth": "core",
+        "kind": "formula",
+        "title": "词嵌入生成",
+        "markdown": "双向 LSTM 层把当前词的前向与后向隐藏状态拼接为 $h_i = \\left[\\overrightarrow{h}_i; \\overleftarrow{h}_i\\right]$。ELMo 不是只取最后一层，而是对各层隐藏状态做加权和，得到最终词嵌入。假设共有 $L$ 个双向 LSTM 层，则词 $i$ 的 ELMo 嵌入为：\n\n$$\\mathrm{ELMo}_i = \\gamma^{\\text{task}} \\sum_{j=0}^{L} s_j^{\\text{task}} \\left[\\overrightarrow{h}_{i,j}; \\overleftarrow{h}_{i,j}\\right]$$\n\n其中约定 $h_{i,0} = [x_i; x_i]$；$\\gamma^{\\text{task}}$ 是可训练的缩放参数，用于调整词嵌入的整体幅度；$s_j^{\\text{task}}$ 是各层隐藏状态的 softmax 归一化权重，这两组参数都是任务相关的。\n\n用于下游任务时不需要端到端训练 ELMo：冻结公式（4.95）中的参数，只根据下游任务数据学习 $\\gamma^{\\text{task}}$ 与 $s_j^{\\text{task}}$。以 spring 为例，$j=0$ 时三句的分量相同，但 $j>0$ 时的前向与后向隐藏状态与该词所在句子相关，因此 $\\mathrm{ELMo}_{spring}$ 在 $s_1\\sim s_3$ 中各不相同。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000149"
+              ],
+              "headingPath": [
+                "■ 词嵌入生成"
+              ],
+              "lineStart": 3684,
+              "lineEnd": 3697,
+              "assetRefs": [],
+              "excerptSha256": "98e0ecb033950f4a4208424371e50469640143cad4e751bfbbb6beb271fc22d2"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-embedding-explain",
+        "moduleId": "embedding-generation",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "加权和为什么能区分词义",
+        "markdown": "加权和是本点的关键：ELMo 把各层隐藏状态按 $s_j^{\\text{task}}$ 加权组合，让多层级特征共同进入最终表示，教材强调这种多层级提取使词嵌入包含更丰富的语义信息。$\\gamma^{\\text{task}}$ 统一缩放整体幅度；由于权重是任务相关的，同一个词针对不同下游任务也能得到不同向量。需要强调：输入层 $j=0$ 的分量对各句相同，spring 的差异来自 $j>0$ 的上下文相关隐藏状态。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-embedding"
+          ]
+        }
+      },
+      {
+        "id": "model-task-usage",
+        "moduleId": "embedding-generation",
+        "depth": "support",
+        "kind": "application",
+        "title": "下游任务的特征提取用法",
+        "markdown": "在实际使用中，ELMo 采用“特征提取”而非端到端微调：把训练好的双向语言模型冻结，将文本送入得到每个词的各层上下文表示，只学习下游任务自己的 $\\gamma^{\\text{task}}$ 与 $s_j^{\\text{task}}$（以及任务模型的其他参数）。这样做计算代价低于重训整个 BiLM，同时仍能让表示适配具体任务。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-embedding",
+            "model-embedding-explain"
+          ]
+        }
+      },
+      {
+        "id": "tb-advantages",
+        "moduleId": "usage-limits",
+        "depth": "core",
+        "kind": "summary",
+        "title": "优点",
+        "markdown": "**优点。** ELMo 在其提出时是重要进步，通过上下文感知的词嵌入显著提高了 NLP 任务性能：\n\n- **动态表示**：与 Word2vec、GloVe 等静态模型不同，ELMo 为每个词生成的向量可根据不同任务和上下文动态调整，因而能更好处理多义词与歧义问题。\n- **深层语义信息捕获**：ELMo 用双向 LSTM 对句子建模，从不同层级提取特征并组合为词嵌入，使表示包含更丰富的语义信息。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000150"
+              ],
+              "headingPath": [
+                "优势与局限性"
+              ],
+              "lineStart": 3698,
+              "lineEnd": 3705,
+              "assetRefs": [],
+              "excerptSha256": "b021b298c2e70d5e361eb0e524c7a9e06728b198d911494c620d4b93a7141e38"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-check",
+        "moduleId": "usage-limits",
+        "depth": "support",
+        "kind": "exercise",
+        "title": "自测",
+        "markdown": "以 spring 的三个句子为例，回答两个问题。\n\n1. 为什么三句中 spring 在输入层（$j=0$）的向量相同，而最终 ELMo 向量不同？\n2. 如果换一个下游任务，哪些参数需要重新学习、哪些应保持冻结？\n\n提示：从“上下文相关隐藏状态”以及公式（4.96）中的 $\\gamma^{\\text{task}}$、$s_j^{\\text{task}}$ 入手。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-embedding",
+            "tb-advantages"
+          ]
+        }
+      },
+      {
+        "id": "tb-limitations",
+        "moduleId": "usage-limits",
+        "depth": "core",
+        "kind": "warning",
+        "title": "局限性",
+        "markdown": "**局限性。**\n\n- **计算资源需求大**：ELMo 的训练和使用需要大量计算资源、训练时间较长，算力不足时实际应用可能受限。\n- **无法同时考虑句子的全局信息**：生成词嵌入时前向与后向隐状态分别计算，可能造成信息损失；BERT、GPT、T5 等基于 Transformer 的模型同时考虑前后文，能捕捉更丰富的上下文依赖，在许多任务上表现优于 ELMo。\n\n教材用表 4.4 从动态性与上下文理解、低频词处理、适用性、模型大小与算力需求等维度比较了 Word2vec、GloVe 与 ELMo；尽管已被后续模型超越，ELMo 提出的动态嵌入思想对后续研究仍有重要启示。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000151"
+              ],
+              "headingPath": [
+                "■ 局限性"
+              ],
+              "lineStart": 3706,
+              "lineEnd": 3715,
+              "assetRefs": [],
+              "excerptSha256": "e9a8d97dd4438dc4c21facc2c366e0406f9153858e0d38007b89938d5183fd2a"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-comparison",
+        "moduleId": "usage-limits",
+        "depth": "support",
+        "kind": "comparison",
+        "title": "三种词嵌入的统一维度比较",
+        "markdown": "按统一维度比较三种词嵌入：\n\n- **动态性**：Word2vec、GloVe 生成静态向量，无法区分多义词；ELMo 根据上下文动态调整，能区分多义词。\n- **低频词**：Word2vec、GloVe 对低频词训练信号不足；ELMo 结合字符级特征与丰富上下文，更具鲁棒性。\n- **适用性**：Word2vec、GloVe 适合无需上下文变化的简单任务；ELMo 在低资源或新领域任务中也能表现出色。\n- **算力与规模**：Word2vec 参数少、算力需求小；GloVe 规模与算力相对较大；ELMo 参数量显著增加、算力需求大。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-advantages",
+            "tb-limitations"
+          ]
+        }
+      },
+      {
+        "id": "model-summary",
+        "moduleId": "usage-limits",
+        "depth": "support",
+        "kind": "summary",
+        "title": "小结",
+        "markdown": "ELMo 用双向 LSTM 语言模型把静态词向量升级为上下文相关的动态词嵌入，并按任务学习各层权重；它显著改善了一词多义建模，但计算开销大，且不如后来的 Transformer 模型能同时利用全局信息。这条“预训练 + 上下文表示”的思路也为后续模型铺平了道路。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-limitations",
+            "model-comparison"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "elmo-check",
+        "type": "formative-check",
+        "anchorBlockId": "model-embedding-explain",
+        "moduleId": "embedding-generation",
+        "depth": "core",
+        "outcomeRefs": [
+          "explain-embedding-generation"
+        ],
+        "learningPurpose": "检查学习者能否说明 spring 的多义性来自高层上下文相关隐藏状态而非输入层。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "tb-embedding"
+          ]
+        },
+        "config": {
+          "attempts": 2,
+          "prompt": "同一句子中 spring 的输入层向量与最终 ELMo 向量为何不同？"
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "请用自己的话说明：为什么 spring 在输入层（$j=0$）的向量相同，而经过双向 LSTM 后的各层隐藏状态会随句子变化，最终 ELMo 向量也不同。"
+        }
+      }
+    ]
+  },
+  "subtitle": "神经语言模型",
+  "clusterId": "chapter-4",
+  "clusterIds": [
+    "chapter-4"
+  ],
+  "role": "branch",
+  "related": [
+    "point-4-8"
+  ],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000145"
+      ],
+      "headingPath": [
+        "词嵌入：ELMo"
+      ],
+      "lineStart": 3639,
+      "lineEnd": 3650,
+      "assetRefs": [],
+      "excerptSha256": "5d006c369f6b4c09f25daf7ec62fd20210166a74508cc83c2d2b7329e131b808"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000146"
+      ],
+      "headingPath": [
+        "工作原理"
+      ],
+      "lineStart": 3651,
+      "lineEnd": 3652,
+      "assetRefs": [],
+      "excerptSha256": "8b58f3742e59d7c1776c8a06c6854d287967f5047e5b222ce3a0e36e4772b6f9"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000147"
+      ],
+      "headingPath": [
+        "■ 模型架构"
+      ],
+      "lineStart": 3653,
+      "lineEnd": 3673,
+      "assetRefs": [
+        "parts/part-0002/images/ff53405e1b75387448399c77a2e2c8bf9034e2c1b7aec8fe8d406115b8ac276b.jpg"
+      ],
+      "excerptSha256": "c3efc46282883bd67e2f0504aa55375c206fbbc638edb47f234f5cb94d33cda8"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000148"
+      ],
+      "headingPath": [
+        "■ 损失函数"
+      ],
+      "lineStart": 3674,
+      "lineEnd": 3683,
+      "assetRefs": [],
+      "excerptSha256": "1a707a9f9a9277ccaf6f132d15e780f447f6100126eb27b810ce38493fdf742f"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000149"
+      ],
+      "headingPath": [
+        "■ 词嵌入生成"
+      ],
+      "lineStart": 3684,
+      "lineEnd": 3697,
+      "assetRefs": [],
+      "excerptSha256": "98e0ecb033950f4a4208424371e50469640143cad4e751bfbbb6beb271fc22d2"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000150"
+      ],
+      "headingPath": [
+        "优势与局限性"
+      ],
+      "lineStart": 3698,
+      "lineEnd": 3705,
+      "assetRefs": [],
+      "excerptSha256": "b021b298c2e70d5e361eb0e524c7a9e06728b198d911494c620d4b93a7141e38"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000151"
+      ],
+      "headingPath": [
+        "■ 局限性"
+      ],
+      "lineStart": 3706,
+      "lineEnd": 3715,
+      "assetRefs": [],
+      "excerptSha256": "e9a8d97dd4438dc4c21facc2c366e0406f9153858e0d38007b89938d5183fd2a"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    2954,
+    1395
+  ],
+  "scale": 0.95
+}

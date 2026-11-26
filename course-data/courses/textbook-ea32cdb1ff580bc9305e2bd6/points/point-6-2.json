@@ -1,0 +1,829 @@
+{
+  "id": "point-6-2",
+  "title": "引入强化学习的推理模型",
+  "shortSummary": "用强化学习训练模型生成并优化长链推理过程，使推理路径在奖励信号下不断改进。",
+  "keyTerms": [
+    "强化学习",
+    "推理模型",
+    "奖励信号",
+    "策略优化"
+  ],
+  "animationType": "policyOptimizationLoop",
+  "animationSuggestion": "分步展示“采样→评分→组相对优势→策略更新”的循环，用同一组样本对比更新前后各解法概率的变化，并允许切换裁剪阈值或 KL 惩罚强度观察更新幅度。",
+  "difficulty": "进阶",
+  "importance": 0.85,
+  "prerequisites": [
+    "point-6-1"
+  ],
+  "origin": "textbook",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "mechanism-and-comparison",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "保留教材对强化学习要素、策略梯度、PPO/GRPO 与奖励建模的定义、公式和边界，围绕“为什么引入、如何优化、如何给奖励”重排讲解，并补充直觉、算例与检查。",
+      "estimatedMinutes": 22,
+      "outcomes": [
+        {
+          "id": "explain-why-rl",
+          "text": "说明为何在推理模型中引入强化学习，并区分 RL 推理模型与自回归 LLM 的训练目标与生成机制。"
+        },
+        {
+          "id": "explain-policy-optimization",
+          "text": "解释策略梯度、PPO 的裁剪与 KL 惩罚、GRPO 的组相对优势如何稳定地更新推理策略。"
+        },
+        {
+          "id": "design-reward",
+          "text": "区分奖励信号来源与奖励模型类型，并解释稀疏奖励下的信用分配与局部最优问题。"
+        }
+      ],
+      "misconceptions": [
+        "引入强化学习只是把监督微调换成更多标注数据，训练目标仍是最大化序列似然。",
+        "只要给最终答案设了奖励，模型就能自然学会正确的长链推理，中间步骤奖励可有可无。",
+        "GRPO 的组内归一化是一种新的评分指标，与策略梯度更新无关。"
+      ],
+      "modules": [
+        {
+          "id": "motivation-and-contrast",
+          "title": "动机与对照",
+          "role": "orientation",
+          "description": "从生成器-评估器架构引入 RL 推理模型，说明为何引入强化学习，并对照自回归 LLM。",
+          "outcomeRefs": [
+            "explain-why-rl"
+          ],
+          "order": 0
+        },
+        {
+          "id": "rl-policy-optimization",
+          "title": "策略优化基础",
+          "role": "theory",
+          "description": "梳理基于价值、基于策略与两者结合三类算法，并给出策略梯度定理。",
+          "outcomeRefs": [
+            "explain-policy-optimization"
+          ],
+          "order": 1
+        },
+        {
+          "id": "ppo-stabilization",
+          "title": "PPO 稳定策略更新",
+          "role": "method-deep-dive",
+          "description": "讲解 PPO 的 Clip 与 Penalty 版本、GAE 与价值模型局限。",
+          "outcomeRefs": [
+            "explain-policy-optimization"
+          ],
+          "order": 2
+        },
+        {
+          "id": "grpo-group-relative",
+          "title": "GRPO 组相对优化",
+          "role": "method-deep-dive",
+          "description": "用组相对优势取代价值模型，并给出解方程算例。",
+          "outcomeRefs": [
+            "explain-policy-optimization"
+          ],
+          "order": 3
+        },
+        {
+          "id": "reward-modeling",
+          "title": "奖励建模",
+          "role": "concept",
+          "description": "区分奖励信号来源、奖励模型类型与结果/过程奖励。",
+          "outcomeRefs": [
+            "design-reward"
+          ],
+          "order": 4
+        },
+        {
+          "id": "sparse-reward-challenges",
+          "title": "稀疏奖励与信用分配",
+          "role": "diagnosis",
+          "description": "分析稀疏奖励、信用分配问题与局部最优陷阱。",
+          "outcomeRefs": [
+            "design-reward"
+          ],
+          "order": 5
+        },
+        {
+          "id": "summary-and-transfer",
+          "title": "综合与迁移",
+          "role": "synthesis",
+          "description": "把动机、优化与奖励放回统一框架，并衔接下一节挑战。",
+          "outcomeRefs": [
+            "explain-why-rl",
+            "explain-policy-optimization",
+            "design-reward"
+          ],
+          "order": 6
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-why-rl",
+          "explain-policy-optimization",
+          "design-reward"
+        ],
+        "method": "完成对 RL 与自回归训练目标的对比、解释 PPO/GRPO 的限制更新机制，并判断一个奖励设计案例的合理性。",
+        "successCriteria": [
+          "能说明至少两类引入强化学习的动机并区别于自回归 LLM",
+          "能指出 PPO 与 GRPO 限制策略更新的具体机制",
+          "能识别稀疏奖励下的信用分配与局部最优风险"
+        ],
+        "summaryBlockId": "model-summary",
+        "nextPointId": "point-6-3"
+      }
+    },
+    "blocks": [
+      {
+        "id": "tb-rl-reasoning-intro",
+        "moduleId": "motivation-and-contrast",
+        "depth": "core",
+        "kind": "definition",
+        "title": "强化学习推理模型与强化学习要素",
+        "markdown": "构建推理模型的另一条路线是在“生成器—评估器”架构的**生成器**一侧引入强化学习，把推理能力“内置”到训练中，使模型能够自行生成复杂推理步骤，这类模型称为**基于强化学习的推理模型（RL 推理模型）**，OpenAI 的 GPT-o 系列、DeepSeek 的 R 系列都属于此类。\n\n强化学习的基本原理是：智能体在环境中感知**状态**，依据**策略**选择**动作**，环境给出**奖励**，智能体据此优化策略，目标是最大化累积奖励。RL 推理模型以自回归 LLM 为起点，继承其语言建模与生成能力，再通过策略优化适配推理任务。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000271"
+              ],
+              "headingPath": [
+                "引入强化学习的推理模型"
+              ],
+              "lineStart": 6410,
+              "lineEnd": 6421,
+              "assetRefs": [
+                "parts/part-0003/images/ce4e69515adbf24e7d39c35f3c48353bea8ab291dac6bfedb7c0c4d1a615556e.jpg"
+              ],
+              "excerptSha256": "b54def2c16bb051fe8b7ea494ec0e465af21838bfb950e95ce623c23b8c507ff"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-rl-loop-intuition",
+        "moduleId": "motivation-and-contrast",
+        "depth": "support",
+        "kind": "example",
+        "title": "把推理过程映射为强化学习循环",
+        "markdown": "可以用强化学习的要素来读一次推理任务：**状态**是当前问题与前文已生成的推理；**动作**是生成下一个 Token（或一个推理步骤）；**策略**就是语言模型在给定状态下的 Token 概率分布 $\\pi_\\theta(o_t \\mid q, o_{<t})$；**奖励**来自答案是否正确、格式是否合规等外部信号。一整段思考链其实就是一次“状态—动作”轨迹。强化学习要做的，是调整策略让这类轨迹获得更高的累积奖励，而不只是拟合训练语料。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-rl-reasoning-intro"
+          ]
+        }
+      },
+      {
+        "id": "tb-why-rl",
+        "moduleId": "motivation-and-contrast",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "为什么引入强化学习：四类复杂推理特征",
+        "markdown": "数学求解、代码编写、自动驾驶、棋类游戏等现实任务，许多可归为复杂推理问题，它们具有四个特点，使监督学习难以胜任：\n\n1. **环境动态**：场景不断变化（如路况、交通），监督学习依赖静态数据集，难以及时调整策略；强化学习通过与环境交互不断更新策略。\n2. **延迟奖励**：某步决策的效果可能许多步后才显现，中间奖励稀疏甚至为零（如几何证明中添加辅助线的价值；新药分子需经“生成→模拟→验证”数月才能确认）。强化学习借助价值函数与策略优化处理延迟奖励。\n3. **多目标优化**：真实任务常含相互冲突的目标（如机器人控制同时权衡速度、能耗与安全），强化学习可用多目标奖励或分层策略建模。\n4. **探索与利用的权衡**：只利用已知策略容易陷入局部最优，探索则主动尝试不确定的“状态—动作”对以获取新信息；强化学习能在两者之间取得平衡。\n\n与自回归 LLM 相比，RL 推理模型的训练目标从“序列似然最大化”转为“累积奖励最大化”，训练数据从大规模语料转为推理步骤序列及其奖励信号，生成机制也从单纯依赖 $P(x_t \\mid x_{<t})$ 的单向 Token 预测，改为引入策略 $\\pi(a \\mid s)$ 引导生成、支持规划或回溯。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000272"
+              ],
+              "headingPath": [
+                "为什么引入强化学习"
+              ],
+              "lineStart": 6422,
+              "lineEnd": 6437,
+              "assetRefs": [],
+              "excerptSha256": "546ba20d6307411ac47054bbedbbd4ded36649243634a683726103de4ed13b81"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-rl-vs-autoreg",
+        "moduleId": "motivation-and-contrast",
+        "depth": "support",
+        "kind": "comparison",
+        "title": "自回归 LLM 与 RL 推理模型对照",
+        "markdown": "| 对比项 | 自回归 LLM | RL 推理模型 |\n|---|---|---|\n| 训练目标 | 最大化序列似然 $\\sum_t \\log P(x_t \\mid x_{<t};\\theta)$ | 最大化累积奖励 $\\mathbb{E}_\\pi[\\sum_t \\gamma^t R(s_t,a_t)]$ |\n| 训练数据 | 大规模无标注语料 + 任务标注数据 | 推理步骤序列及其奖励信号 |\n| 生成机制 | 依据 $P(x_t \\mid x_{<t})$ 单向预测 Token | 引入 $\\pi(a \\mid s)$ 引导生成，支持规划或回溯 |\n| 适用场景 | 文本生成、翻译、摘要等开放域生成 | 数学推理、逻辑推导、多步规划等结构化推理 |\n\n一句话：两者不是替代关系，RL 推理模型以自回归 LLM 为起点，把它从“预测下一个词”优化为“通过奖励信号找到更好的推理路径”。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-why-rl",
+            "tb-rl-reasoning-intro"
+          ]
+        }
+      },
+      {
+        "id": "tb-policy-taxonomy",
+        "moduleId": "rl-policy-optimization",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "策略优化的三条技术路线",
+        "markdown": "强化学习算法通常分为三类：\n\n- **基于价值**：优化价值函数（如状态价值 $V(s)$ 或动作价值 $Q(s,a)$），间接推导最优策略，代表有 Q-learning、DQN、SARSA。\n- **基于策略**：基于策略梯度定理直接优化策略 $\\pi(a \\mid s)$，代表有 REINFORCE、PPO、GRPO。\n- **两者结合**：同时优化价值函数与策略，并让价值函数指导策略优化，代表有 A2C/A3C、SAC。\n\n当前推理模型最常用的是两种**基于策略**的算法——PPO 与 GRPO。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000273"
+              ],
+              "headingPath": [
+                "策略优化"
+              ],
+              "lineStart": 6438,
+              "lineEnd": 6457,
+              "assetRefs": [],
+              "excerptSha256": "30d933b7a883d3aeb67222800d8307f80e8ba1c325d89e2024477ccab185009d"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-policy-gradient",
+        "moduleId": "rl-policy-optimization",
+        "depth": "core",
+        "kind": "formula",
+        "title": "策略梯度定理",
+        "markdown": "策略梯度定理（Policy Gradient Theorem）由 Richard S. Sutton 等人提出并系统化，是策略优化的理论基石。它指出：目标函数对策略参数的梯度，是“策略对数梯度”与“动作价值函数”乘积的期望：\n\n$$\n\\nabla_{\\theta} J(\\pi_{\\theta}) = \\mathbb{E}_{s \\sim d^{\\pi_{\\theta}},\\, a \\sim \\pi_{\\theta}}\\left[\\nabla_{\\theta} \\log \\pi_{\\theta}(a \\mid s)\\, Q^{\\pi_{\\theta}}(s,a)\\right]\n$$\n\n其中 $\\nabla_{\\theta} \\log \\pi_{\\theta}(a \\mid s)$ 是对数梯度（也称 score function），表征参数对动作选择的影响、决定更新方向；$Q^{\\pi_{\\theta}}(s,a)$ 是动作价值，衡量动作的好坏。\n\n这一梯度的计算**不直接依赖环境动态** $p(s' \\mid s,a)$：只需在环境交互中采样状态、动作和奖励，就能估计梯度。这让策略梯度方法在动态未知或复杂环境中具有较强鲁棒性。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000273"
+              ],
+              "headingPath": [
+                "策略优化"
+              ],
+              "lineStart": 6438,
+              "lineEnd": 6457,
+              "assetRefs": [],
+              "excerptSha256": "30d933b7a883d3aeb67222800d8307f80e8ba1c325d89e2024477ccab185009d"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-policy-gradient-reading",
+        "moduleId": "rl-policy-optimization",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "如何读策略梯度公式",
+        "markdown": "把公式拆成两部分看：$\\nabla_{\\theta} \\log \\pi_{\\theta}(a \\mid s)$ 决定“往哪个方向改”，$Q^{\\pi_{\\theta}}(s,a)$ 决定“改多少”。某个动作价值越高，提升它概率的方向就被放大；价值低甚至为负时，则压低其概率。期望号下的采样正好可以用模型自己生成的轨迹近似，这正是“无需显式建模环境、只靠采样估计梯度”的含义。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-policy-gradient"
+          ]
+        }
+      },
+      {
+        "id": "tb-ppo-clip",
+        "moduleId": "ppo-stabilization",
+        "depth": "core",
+        "kind": "formula",
+        "title": "PPO 的 Clip 版本",
+        "markdown": "传统策略梯度的更新幅度可能过大，使新旧策略差异激增，导致训练不稳定甚至策略崩溃。OpenAI 提出的**近端策略优化（PPO）**通过裁剪机制或惩罚项限制更新幅度，并已用于 InstructGPT、ChatGPT 结合人类反馈的微调。\n\n**Clip 版本**用裁剪限制策略更新，目标函数为：\n\n$$\n\\mathcal{J}_{\\text{PPO-CLIP}}(\\theta)=\\hat{\\mathbb{E}}_{t}\\left[\\min\\left(r_t(\\theta)\\hat{A}_t,\\ \\operatorname{clip}(r_t(\\theta),1-\\epsilon,1+\\epsilon)\\hat{A}_t\\right)\\right]\n$$\n\n其中策略比率 $r_t(\\theta)=\\dfrac{\\pi_{\\theta}(o_t \\mid q,o_{<t})}{\\pi_{\\theta_{\\mathrm{old}}}(o_t \\mid q,o_{<t})}$ 衡量新旧策略对同一 Token 概率的变化；$\\operatorname{clip}$ 把比率限制在 $[1-\\epsilon,1+\\epsilon]$，$\\epsilon$ 是预定义小常数（如 0.2）；$\\hat{A}_t$ 是优势估计，衡量某动作比平均行为好多少。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000274"
+              ],
+              "headingPath": [
+                "■ PPO 算法"
+              ],
+              "lineStart": 6458,
+              "lineEnd": 6674,
+              "assetRefs": [
+                "parts/part-0003/images/f72da8ffeab886a5cbdcf591c8a092f4a3fee8dc6fba2982ffd9d458e157217a.jpg",
+                "parts/part-0003/images/268a9b08ca6764e4f70e8349d387a757331c45a7a2ab761c03b57c0b6bf3bf9c.jpg",
+                "parts/part-0003/images/b16372322c5b7fdd08927d5f967c7f5dc7435617ebd59b9b2ad3058b40f18e5a.jpg"
+              ],
+              "excerptSha256": "27df535ffc869f69db6dcf62d955c26d96753dc7224e499b2af7865dd60f36d3"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-ppo-penalty",
+        "moduleId": "ppo-stabilization",
+        "depth": "core",
+        "kind": "formula",
+        "title": "PPO 的 Penalty 版本与局限性",
+        "markdown": "**Penalty 版本**通过 KL 散度惩罚项间接限制更新：\n\n$$\n\\mathcal{J}_{\\text{PPO-PEN}}(\\theta)=\\hat{\\mathbb{E}}_{t}\\left[r_t(\\theta)\\hat{A}_t-\\beta\\,\\mathbf{D}_{\\mathrm{KL}}[\\pi_{\\mathrm{old}}\\|\\pi_{\\theta}]\\right]\n$$\n\n$\\mathbf{D}_{\\mathrm{KL}}[\\pi_{\\mathrm{old}}\\|\\pi_{\\theta}]$ 度量新旧策略差异（KL 散度非负且非对称），$\\beta$ 控制惩罚强度。优势 $\\hat{A}_t$ 通常用**广义优势估计（GAE）**计算：\n\n$$\n\\hat{A}_t^{\\mathrm{GAE}(\\gamma,\\lambda)}=\\sum_{l=0}^{\\infty}(\\gamma\\lambda)^l\\,\\delta_{t+l},\\qquad \\delta_t=r_t+\\gamma V(s_{t+1})-V(s_t)\n$$\n\n其中 $\\gamma$ 是折扣因子，$\\lambda$ 在偏差与方差之间权衡。\n\nPPO 也有两个局限：一是需要同时训练策略模型和价值模型，后者规模常与策略模型相当，使内存和算力翻倍；二是价值估计困难——LLM 的奖励往往只给最终输出，中间 Token 缺少反馈，价值模型难以准确估计每步优势。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000274"
+              ],
+              "headingPath": [
+                "■ PPO 算法"
+              ],
+              "lineStart": 6458,
+              "lineEnd": 6674,
+              "assetRefs": [
+                "parts/part-0003/images/f72da8ffeab886a5cbdcf591c8a092f4a3fee8dc6fba2982ffd9d458e157217a.jpg",
+                "parts/part-0003/images/268a9b08ca6764e4f70e8349d387a757331c45a7a2ab761c03b57c0b6bf3bf9c.jpg",
+                "parts/part-0003/images/b16372322c5b7fdd08927d5f967c7f5dc7435617ebd59b9b2ad3058b40f18e5a.jpg"
+              ],
+              "excerptSha256": "27df535ffc869f69db6dcf62d955c26d96753dc7224e499b2af7865dd60f36d3"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-ppo-why-stable",
+        "moduleId": "ppo-stabilization",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "裁剪与 KL 惩罚为什么能稳住更新",
+        "markdown": "两种版本都在回答同一个问题：如何避免一步更新走太远。Clip 版本在优势为正时鼓励提高该动作概率，但用 $\\min$ 把比率封顶在 $1+\\epsilon$，超出部分不再带来收益，从而抑制“贪心过头”；优势为负时同理限制下调幅度。Penalty 版本不改比率，而是用 KL 惩罚“软约束”新旧策略的距离，$\\beta$ 越大越保守。前者直接、边界清晰；后者平滑、可调，但需要额外调 $\\beta$。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-ppo-clip",
+            "tb-ppo-penalty"
+          ]
+        }
+      },
+      {
+        "id": "tb-grpo-motivation",
+        "moduleId": "grpo-group-relative",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "GRPO：用组内相对比较取代价值模型",
+        "markdown": "针对 PPO 价值模型开销大、价值估计难的问题，**组相对策略优化（GRPO）**放弃价值模型，转而引入**群体相对比较**：对同一个问题采样一组（$G$ 个）输出，用组内的相对表现来指导更新，而不是依赖绝对奖励。\n\n教材用“班主任带 3 个学生”的例子说明差别：按绝对奖励，会给小 B 定“考到 100 分”这类目标，忽略其他学生策略的潜在价值；按群体相对比较，则给“超过小 A，成为第一名”，促使小 B 借鉴小 A 的方法。相对比较的优点包括：适用于多智能体场景、降低对奖励设计的依赖、促进多样性以避免局部最优。GRPO 保留了 PPO 的裁剪优化能力，同时大幅降低内存与算力开销。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000274"
+              ],
+              "headingPath": [
+                "■ PPO 算法"
+              ],
+              "lineStart": 6458,
+              "lineEnd": 6674,
+              "assetRefs": [
+                "parts/part-0003/images/f72da8ffeab886a5cbdcf591c8a092f4a3fee8dc6fba2982ffd9d458e157217a.jpg",
+                "parts/part-0003/images/268a9b08ca6764e4f70e8349d387a757331c45a7a2ab761c03b57c0b6bf3bf9c.jpg",
+                "parts/part-0003/images/b16372322c5b7fdd08927d5f967c7f5dc7435617ebd59b9b2ad3058b40f18e5a.jpg"
+              ],
+              "excerptSha256": "27df535ffc869f69db6dcf62d955c26d96753dc7224e499b2af7865dd60f36d3"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-grpo-objective",
+        "moduleId": "grpo-group-relative",
+        "depth": "core",
+        "kind": "formula",
+        "title": "GRPO 的目标与组相对优势",
+        "markdown": "GRPO 建立在策略梯度之上：对每个问题 $q$ 从旧策略采样 $G$ 个输出 $\\{o_i\\}$，其目标可理解为“组内平均的、带裁剪与 KL 约束的策略梯度”：\n\n$$\n\\mathcal{J}_{\\mathrm{GRPO}}(\\theta)=\\mathbb{E}\\left[\\frac{1}{G}\\sum_{i=1}^{G}\\frac{1}{|o_i|}\\sum_{t=1}^{|o_i|}\\Big\\{\\min\\big(r_{i,t}\\hat{A}_{i,t},\\ \\operatorname{clip}(r_{i,t},1-\\epsilon,1+\\epsilon)\\hat{A}_{i,t}\\big)-\\beta\\,\\mathbf{D}_{\\mathrm{KL}}[\\pi_{\\theta}\\|\\pi_{\\mathrm{ref}}]\\Big\\}\\right]\n$$\n\n其中 $\\pi_{\\mathrm{ref}}$ 是初始预训练模型并保持冻结，KL 项确保策略不偏离它太远。结果监督下，第 $i$ 个输出的组相对优势为组内标准化奖励：\n\n$$\n\\hat{A}_{i,t}=\\tilde{r}_i=\\frac{r_i-\\mathrm{mean}(\\mathbf{r})}{\\mathrm{std}(\\mathbf{r})}\n$$\n\n$\\mathbf{r}=\\{r_i\\}_{i=1}^{G}$ 是这组输出的奖励。标准化消除了奖励模型的固有偏差，使优势估计更稳定。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000274"
+              ],
+              "headingPath": [
+                "■ PPO 算法"
+              ],
+              "lineStart": 6458,
+              "lineEnd": 6674,
+              "assetRefs": [
+                "parts/part-0003/images/f72da8ffeab886a5cbdcf591c8a092f4a3fee8dc6fba2982ffd9d458e157217a.jpg",
+                "parts/part-0003/images/268a9b08ca6764e4f70e8349d387a757331c45a7a2ab761c03b57c0b6bf3bf9c.jpg",
+                "parts/part-0003/images/b16372322c5b7fdd08927d5f967c7f5dc7435617ebd59b9b2ad3058b40f18e5a.jpg"
+              ],
+              "excerptSha256": "27df535ffc869f69db6dcf62d955c26d96753dc7224e499b2af7865dd60f36d3"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-grpo-worked-example",
+        "moduleId": "grpo-group-relative",
+        "depth": "support",
+        "kind": "worked-example",
+        "title": "解方程算例：组相对优势如何计算",
+        "markdown": "以“解方程 $2x+3=7$，求 $x$”为例，正确答案是 $x=2$。设组大小 $G=3$、裁剪 $\\epsilon=0.2$、KL 系数 $\\beta=0.1$，采样得到三条解法并评分：$r_1=1$（正确）、$r_2=0$、$r_3=0$。\n\n组内均值 $\\bar{r}=(1+0+0)/3\\approx0.333$，标准差 $\\sigma\\approx0.471$，于是组相对优势为：\n\n$$\n\\hat{A}_1=\\frac{1-0.333}{0.471}\\approx1.414,\\qquad \\hat{A}_2=\\hat{A}_3=\\frac{0-0.333}{0.471}\\approx-0.707\n$$\n\n假设答案部分旧策略概率为 $(0.4,0.3,0.3)$、当前策略为 $(0.5,0.25,0.25)$。对 $o_1$：概率比 $0.5/0.4=1.25$，裁剪到 $1.2$，未裁剪项 $1.25\\times1.414\\approx1.768$、裁剪项 $1.2\\times1.414\\approx1.697$，取较小值 $1.697$。对 $o_2,o_3$ 概率比约 $0.833$，未触发裁剪，贡献约 $-0.589$。平均约 $0.173$，再减去 KL 项 $\\beta\\mathbf{D}_{\\mathrm{KL}}\\approx0.004$，最终目标约 $0.169$。\n\n据此做梯度上升，会抬高“$x=2$”的概率、压低“$x=5$”“$x=4$”的概率，使模型更偏向正确答案。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-grpo-objective",
+            "tb-grpo-motivation"
+          ]
+        }
+      },
+      {
+        "id": "tb-reward-definition",
+        "moduleId": "reward-modeling",
+        "depth": "core",
+        "kind": "definition",
+        "title": "奖励与累积奖励",
+        "markdown": "**奖励**是智能体从外部获得的即时反馈信号，用于衡量在特定状态下执行某动作的好坏。这里的“外部”既包括外部环境，也包括经验数据乃至用户自定义内容；传统强化学习默认奖励来自环境，而训练推理模型的奖励更多来自经验数据。\n\n**累积奖励**是智能体在一个任务中所有即时奖励的总和，智能体的目标是找到使累积奖励期望最大化的策略。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000275"
+              ],
+              "headingPath": [
+                "奖励建模"
+              ],
+              "lineStart": 6675,
+              "lineEnd": 6678,
+              "assetRefs": [],
+              "excerptSha256": "6ccd4be080f8919799ac9dfd8bd3edc073415398f1f96541590a136025b1d3a5"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-reward-sources",
+        "moduleId": "reward-modeling",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "奖励信号的来源",
+        "markdown": "推理模型的奖励信号比传统强化学习更复杂，常见来源有：\n\n- **来自环境**：环境按行为与状态变化给出即时反馈。可以是真实环境（如代码交给编译器/解释器）、模拟环境（仿真器），也可由更强的模型充当环境，以低成本近似环境判断。\n- **来自数据**：环境不提供奖励或成本过高时，可从偏好数据、专家数据以及数据内在结构中获取奖励。偏好数据常依赖人类或其它智能体反馈；专家数据是人类或智能体生成的轨迹；对数据结构建模（自监督、聚类、降维等）也能产生内在奖励。\n\nDeepSeek-R1-Zero 就使用两类奖励：**准确性奖励**（答案是否正确，数学题比对答案、代码用编译器按测试用例反馈）和**格式性奖励**（要求思考过程放在 `think` 标签、最终答案放在 `answer` 标签之间），前者保证结果正确，后者保证输出结构清晰、便于评估。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000276"
+              ],
+              "headingPath": [
+                "■ 奖励信号来源"
+              ],
+              "lineStart": 6679,
+              "lineEnd": 6692,
+              "assetRefs": [],
+              "excerptSha256": "3bce5a10bced3dbd2d6186623261e4da8cd330f2194c8603363a68fb7d8ae211"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-reward-model",
+        "moduleId": "reward-modeling",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "奖励模型与奖励类型",
+        "markdown": "**奖励模型**用于量化智能体输出质量，本质是一个“智能体裁判”，通过评分指导优化方向；它也叫验证器（Verifier），可以是确定性函数或概率分布，对推理模型而言甚至可由另一个 LLM 充当。\n\n按奖励函数的输入变量，奖励模型分四类：$r:S\\times\\mathcal{A}\\to\\mathbb{R}$（状态+动作）、$r:S\\times\\mathcal{A}\\times S\\to\\mathbb{R}$（当前状态+动作+下一状态）、$r:\\mathcal{A}\\to\\mathbb{R}$（仅动作）、$r:S\\to\\mathbb{R}$（仅状态）。\n\n按触发时机分两类：**结果奖励模型**只根据最终输出是否满足期望反馈；**过程奖励模型**不仅奖励最终结果，也为中间步骤提供奖励，要求大部分步骤奖励不为零。过程奖励更适用于训练推理模型，按动作粒度可分为 Token 级、步骤级、任务级等。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000277"
+              ],
+              "headingPath": [
+                "■ 奖励模型"
+              ],
+              "lineStart": 6693,
+              "lineEnd": 6708,
+              "assetRefs": [],
+              "excerptSha256": "feb92cdf4c24aeae50b2d30d31859de58413d6851592defe4a311a5a1a6cd868"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-reward-design-tradeoff",
+        "moduleId": "reward-modeling",
+        "depth": "support",
+        "kind": "comparison",
+        "title": "结果奖励与过程奖励的取舍",
+        "markdown": "结果奖励凑得容易：只需判定最终答案对错，信号可靠但极其稀疏，模型很难知道“哪一步错了”。过程奖励把信号铺到中间步骤，能缓解稀疏，却更依赖奖励模型质量：评分器有偏，模型就会“学歪”，且标注或训练过程奖励的成本更高。DeepSeek-R1-Zero 把准确性奖励与格式奖励叠加，本质是在结果正确性与结构规范性之间同时施力。选择哪一类，取决于奖励模型是否可得、任务是否可拆步骤。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-reward-sources",
+            "tb-reward-model"
+          ]
+        }
+      },
+      {
+        "id": "tb-sparse-reward",
+        "moduleId": "sparse-reward-challenges",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "稀疏奖励问题",
+        "markdown": "构建过程奖励的关键是解决**稀疏奖励问题**：中间步骤没有奖励信号或只有极少的奖励信号，只在最后一步才有奖励，是延迟奖励的极端形式。稀疏奖励使智能体难以学到有效策略。\n\n教材用迷宫说明：入口在左上角（星号）、出口在右下角（倒三角），从入口到出口途中几乎没有奖励，只有到达出口才有成功反馈；随机尝试多数情况下奖励为 0（如碰壁），很难学到走出迷宫的方法。\n\n推理模型同样面临稀疏奖励：一条推理需要多步才能得到最终答案，中间若得不到反馈，会造成错误累积或陷入局部最优，严重限制推理能力。以几何定理证明为例，只有完成证明才有非零奖励，中间步骤往往没有明确反馈，例如画一条关键辅助线也可能无法即时得到确认。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000278"
+              ],
+              "headingPath": [
+                "■ 稀疏奖励问题"
+              ],
+              "lineStart": 6709,
+              "lineEnd": 6719,
+              "assetRefs": [
+                "parts/part-0003/images/1fb5e4fa678a04a2b536925bf70eb8153dd50ea3ec713b6504138ec49206ef55.jpg"
+              ],
+              "excerptSha256": "6f336941666add5ce7af02099419a3ed10a8b4bf822d7a95da4b4310500330b9"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-credit-assignment",
+        "moduleId": "sparse-reward-challenges",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "信用分配与局部最优陷阱",
+        "markdown": "稀疏奖励引发两方面挑战。\n\n1. **信用分配问题**：在复杂系统中如何把整体反馈（奖励、误差或结果）准确分配到导致它的具体决策、动作或状态上。在强化学习中，智能体从 $s_0$ 出发，经过动作 $a_0,a_1,\\dots,a_{T-1}$ 到达状态序列并最终获得奖励 $R(s_T)$，关键就是确定每个动作 $a_t$ 对 $R(s_T)$ 的贡献。Valmeekam 等人在 PlanBench 上的实验显示，o1-preview 相比 GPT-4o、Claude 3 显著提升规划能力，但在需要 20–40 步的 110 个较大 Blocksworld 任务中准确率仅 23.6%，且随复杂度上升快速下降，说明长序列中难以把反馈有效分配回早期推理步骤，尚不具备经典规划器的通用性与稳定性。\n\n2. **局部最优陷阱**：智能体找到一种当前表现较好但并非全局最优的策略。稀疏奖励下这一问题更突出：一是可能过度依赖偶然发现能获奖的策略而错过更好的策略；二是探索未知策略大多不会带来即时奖励，导致探索动力不足。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000279"
+              ],
+              "headingPath": [
+                "信用分配问题 (Credit Assignment Problem)："
+              ],
+              "lineStart": 6720,
+              "lineEnd": 6734,
+              "assetRefs": [
+                "parts/part-0003/images/58996ea5e6a98f2c436ac187b2b8096b64d293848da468b05306ce341172ef34.jpg"
+              ],
+              "excerptSha256": "fb50748c981db2110a46c7ea9649a386df2580872823bc3f96fb877bde30e86c"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-credit-assignment-check",
+        "moduleId": "sparse-reward-challenges",
+        "depth": "support",
+        "kind": "exercise",
+        "title": "检查：从症状定位问题",
+        "markdown": "给定一个场景：“模型在多步数学题上偶发答对，但训练后仍常常在第二步就引入错误，且越长的题错得越多。”请判断这更可能属于信用分配问题还是局部最优陷阱，并给出一种缓解思路。\n\n要点：若模型能答对部分长题，说明它并非完全不会；错误集中在早期步骤、随长度恶化，典型是**信用分配**——最终奖励难以回传到早期动作。缓解可从过程奖励（给中间步骤打分）、组相对优势（用同组正确答案作参照）或 KL 约束（防止策略跑偏）入手。若模型反复停在某个“看似不错”的固定套路，则更接近局部最优。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-credit-assignment",
+            "tb-sparse-reward"
+          ]
+        }
+      },
+      {
+        "id": "model-summary",
+        "moduleId": "summary-and-transfer",
+        "depth": "core",
+        "kind": "summary",
+        "title": "RL 推理模型的整体图景",
+        "markdown": "把本点串起来：RL 推理模型 = 自回归 LLM（起点）+ 奖励信号（评价输出）+ 策略优化（改进策略）。引入强化学习，是因为复杂推理具有环境动态、延迟奖励、多目标与探索—利用权衡，这些是监督学习难以直接处理的。\n\n在优化层面，策略梯度定理给出“按优势调概率”的方向；PPO 用裁剪或 KL 惩罚把每次更新限制在安全范围，但需要价值模型；GRPO 用组内标准化的相对优势取代价值模型，显著降低开销。在奖励层面，奖励可来自环境或数据，奖励模型按输入与触发时机有多种形式，过程奖励稠密却依赖评分质量。核心难题仍是稀疏、延迟奖励下的**信用分配**与**局部最优陷阱**。这些问题将引出下一节对推理模型挑战的系统讨论。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-rl-reasoning-intro",
+            "tb-ppo-clip",
+            "tb-grpo-objective",
+            "tb-reward-model",
+            "tb-credit-assignment"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "grpo-advantage-check",
+        "type": "formative-check",
+        "title": "判断组相对优势方向",
+        "anchorBlockId": "model-grpo-worked-example",
+        "moduleId": "grpo-group-relative",
+        "depth": "support",
+        "outcomeRefs": [
+          "explain-policy-optimization"
+        ],
+        "learningPurpose": "检查学习者能否根据组内均值与标准差判断每个输出相对优势的正负与大小。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "tb-grpo-objective",
+            "tb-grpo-motivation"
+          ]
+        },
+        "config": {
+          "attempts": 2
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "给定一组奖励 $r=[1,0,0]$，先求组内均值与标准差，再判断三个输出的相对优势符号；奖励高于均值者优势为正，低于均值者为负。"
+        }
+      },
+      {
+        "id": "credit-assignment-check",
+        "type": "formative-check",
+        "title": "区分信用分配与局部最优",
+        "anchorBlockId": "model-credit-assignment-check",
+        "moduleId": "sparse-reward-challenges",
+        "depth": "support",
+        "outcomeRefs": [
+          "design-reward"
+        ],
+        "learningPurpose": "检查学习者能否从“早期步骤错误、长题更差”的症状判断信用分配问题并提出缓解思路。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "tb-credit-assignment",
+            "tb-sparse-reward"
+          ]
+        },
+        "config": {
+          "attempts": 2
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "描述一个长链推理错误集中在早期步骤的场景，判断它属于信用分配还是局部最优，并写出一种缓解方法。"
+        }
+      }
+    ]
+  },
+  "subtitle": "推理模型",
+  "clusterId": "chapter-6",
+  "clusterIds": [
+    "chapter-6"
+  ],
+  "role": "branch",
+  "related": [
+    "point-5-5"
+  ],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000271"
+      ],
+      "headingPath": [
+        "引入强化学习的推理模型"
+      ],
+      "lineStart": 6410,
+      "lineEnd": 6421,
+      "assetRefs": [
+        "parts/part-0003/images/ce4e69515adbf24e7d39c35f3c48353bea8ab291dac6bfedb7c0c4d1a615556e.jpg"
+      ],
+      "excerptSha256": "b54def2c16bb051fe8b7ea494ec0e465af21838bfb950e95ce623c23b8c507ff"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000272"
+      ],
+      "headingPath": [
+        "为什么引入强化学习"
+      ],
+      "lineStart": 6422,
+      "lineEnd": 6437,
+      "assetRefs": [],
+      "excerptSha256": "546ba20d6307411ac47054bbedbbd4ded36649243634a683726103de4ed13b81"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000273"
+      ],
+      "headingPath": [
+        "策略优化"
+      ],
+      "lineStart": 6438,
+      "lineEnd": 6457,
+      "assetRefs": [],
+      "excerptSha256": "30d933b7a883d3aeb67222800d8307f80e8ba1c325d89e2024477ccab185009d"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000274"
+      ],
+      "headingPath": [
+        "■ PPO 算法"
+      ],
+      "lineStart": 6458,
+      "lineEnd": 6674,
+      "assetRefs": [
+        "parts/part-0003/images/f72da8ffeab886a5cbdcf591c8a092f4a3fee8dc6fba2982ffd9d458e157217a.jpg",
+        "parts/part-0003/images/268a9b08ca6764e4f70e8349d387a757331c45a7a2ab761c03b57c0b6bf3bf9c.jpg",
+        "parts/part-0003/images/b16372322c5b7fdd08927d5f967c7f5dc7435617ebd59b9b2ad3058b40f18e5a.jpg"
+      ],
+      "excerptSha256": "27df535ffc869f69db6dcf62d955c26d96753dc7224e499b2af7865dd60f36d3"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000275"
+      ],
+      "headingPath": [
+        "奖励建模"
+      ],
+      "lineStart": 6675,
+      "lineEnd": 6678,
+      "assetRefs": [],
+      "excerptSha256": "6ccd4be080f8919799ac9dfd8bd3edc073415398f1f96541590a136025b1d3a5"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000276"
+      ],
+      "headingPath": [
+        "■ 奖励信号来源"
+      ],
+      "lineStart": 6679,
+      "lineEnd": 6692,
+      "assetRefs": [],
+      "excerptSha256": "3bce5a10bced3dbd2d6186623261e4da8cd330f2194c8603363a68fb7d8ae211"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000277"
+      ],
+      "headingPath": [
+        "■ 奖励模型"
+      ],
+      "lineStart": 6693,
+      "lineEnd": 6708,
+      "assetRefs": [],
+      "excerptSha256": "feb92cdf4c24aeae50b2d30d31859de58413d6851592defe4a311a5a1a6cd868"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000278"
+      ],
+      "headingPath": [
+        "■ 稀疏奖励问题"
+      ],
+      "lineStart": 6709,
+      "lineEnd": 6719,
+      "assetRefs": [
+        "parts/part-0003/images/1fb5e4fa678a04a2b536925bf70eb8153dd50ea3ec713b6504138ec49206ef55.jpg"
+      ],
+      "excerptSha256": "6f336941666add5ce7af02099419a3ed10a8b4bf822d7a95da4b4310500330b9"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000279"
+      ],
+      "headingPath": [
+        "信用分配问题 (Credit Assignment Problem)："
+      ],
+      "lineStart": 6720,
+      "lineEnd": 6734,
+      "assetRefs": [
+        "parts/part-0003/images/58996ea5e6a98f2c436ac187b2b8096b64d293848da468b05306ce341172ef34.jpg"
+      ],
+      "excerptSha256": "fb50748c981db2110a46c7ea9649a386df2580872823bc3f96fb877bde30e86c"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    835,
+    1111
+  ],
+  "scale": 0.96
+}

@@ -1,0 +1,800 @@
+{
+  "id": "point-4-3",
+  "title": "RNN 语言模型",
+  "shortSummary": "用循环结构共享参数并传递隐状态，建模变长上下文的词序列概率与长期依赖。",
+  "keyTerms": [
+    "RNN",
+    "循环神经网络",
+    "隐状态",
+    "BPTT",
+    "梯度消失",
+    "梯度爆炸"
+  ],
+  "animationType": "recurrentBackprop",
+  "animationSuggestion": "先播放隐藏状态沿时间步向前传递并逐词预测的前向动画，再播放梯度沿时间反传的过程，用范数条形随回溯步数变小或变大来对比梯度消失与梯度爆炸，并允许调节 $W_{hh}$ 尺度观察结果变化。",
+  "difficulty": "中等",
+  "importance": 0.9,
+  "prerequisites": [
+    "point-4-2"
+  ],
+  "origin": "textbook",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "mechanism-derivation-then-diagnosis",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "保留教材的公式、推导与梯度分析，围绕‘机制—成因—缓解—取舍’重排讲解顺序，补充直觉、对比与检查题。",
+      "estimatedMinutes": 22,
+      "outcomes": [
+        {
+          "id": "explain-motivation",
+          "text": "说明 FNN 语言模型的局限及 RNN 引入循环结构的动机。"
+        },
+        {
+          "id": "describe-rnn-model",
+          "text": "用隐藏状态与共享参数描述 RNN 模型并写出三条核心公式。"
+        },
+        {
+          "id": "trace-forward-and-bptt",
+          "text": "复述前向传播五步并解释 BPTT 如何在时间维度反向累积梯度。"
+        },
+        {
+          "id": "diagnose-gradient",
+          "text": "从雅可比矩阵连乘的范数解释梯度消失与爆炸的成因及其对长距依赖的影响。"
+        },
+        {
+          "id": "apply-remedies",
+          "text": "选择并说明门控、梯度裁剪、权重初始化等缓解梯度问题的手段。"
+        },
+        {
+          "id": "compare-fnn-rnn",
+          "text": "比较 RNN 与 FNN 语言模型在变长序列、参数共享与长距依赖上的差异。"
+        },
+        {
+          "id": "choose-activation",
+          "text": "根据导数取值范围选择合适激活函数并解释其对梯度传递的影响。"
+        }
+      ],
+      "misconceptions": [
+        "把 RNN 的‘循环’误解为网络在空间上层层加深；实际是同一组参数沿时间步重复使用。",
+        "认为所有时间步共享同一个隐藏状态变量；实际每个时间步都有各自的 $h_t$，只是权重矩阵共享。",
+        "以为梯度裁剪能解决梯度消失；它主要针对梯度爆炸，梯度消失要靠门控等结构缓解。",
+        "认为 RNN 参数量会随序列长度增长；$W_{xh}$、$W_{hh}$、$W_{hy}$ 在所有时间步共享，不随长度增长。"
+      ],
+      "modules": [
+        {
+          "id": "motivation-and-model",
+          "title": "动机与 RNN 模型定义",
+          "role": "concept",
+          "outcomeRefs": [
+            "explain-motivation",
+            "describe-rnn-model"
+          ],
+          "order": 0
+        },
+        {
+          "id": "forward-and-bptt",
+          "title": "前向传播与 BPTT 反向传播",
+          "role": "mechanism",
+          "outcomeRefs": [
+            "trace-forward-and-bptt"
+          ],
+          "order": 1
+        },
+        {
+          "id": "gradient-pathology",
+          "title": "梯度消失与爆炸的机理与影响",
+          "role": "diagnosis",
+          "outcomeRefs": [
+            "diagnose-gradient"
+          ],
+          "order": 2
+        },
+        {
+          "id": "remedies",
+          "title": "梯度问题的缓解手段",
+          "role": "procedure",
+          "outcomeRefs": [
+            "apply-remedies"
+          ],
+          "order": 3
+        },
+        {
+          "id": "pros-and-limits",
+          "title": "RNN 与 FNN 对比及优缺点",
+          "role": "comparison",
+          "outcomeRefs": [
+            "compare-fnn-rnn"
+          ],
+          "order": 4
+        },
+        {
+          "id": "activation-toolbox",
+          "title": "激活函数工具箱",
+          "role": "reference",
+          "outcomeRefs": [
+            "choose-activation"
+          ],
+          "order": 5
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-motivation",
+          "describe-rnn-model",
+          "trace-forward-and-bptt",
+          "diagnose-gradient",
+          "apply-remedies",
+          "compare-fnn-rnn",
+          "choose-activation"
+        ],
+        "method": "完成梯度收缩/扩张判断与激活函数选择的检查题，并用 RNN 公式解释前向与 BPTT 的关键环节。",
+        "successCriteria": [
+          "能写出 RNN 三条核心公式并说明参数共享",
+          "能从雅可比连乘解释梯度消失与爆炸",
+          "能针对梯度问题选择合适的缓解手段"
+        ],
+        "nextPointId": "point-4-4"
+      }
+    },
+    "blocks": [
+      {
+        "id": "intro-fnn-to-rnn",
+        "moduleId": "motivation-and-model",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "从 FNN 到 RNN 的动机",
+        "markdown": "前馈神经网络（FNN）语言模型首次把神经网络引入语言建模，显著提升了性能；但当它处理词汇序列时，仍存在上下文长度固定、长距离依赖捕获能力弱以及参数量大等缺陷。为弥补这些不足，Tomas Mikolov 等人在 2010 年发表《Recurrent neural network based language model》，把循环神经网络（RNN）用于语言建模，并展示了 RNN 在捕捉长距离依赖和处理序列数据方面的优势。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000106"
+              ],
+              "headingPath": [
+                "RNN 语言模型"
+              ],
+              "lineStart": 2669,
+              "lineEnd": 2672,
+              "assetRefs": [],
+              "excerptSha256": "b30fbbe916e49ea0ecda000bec7efb23418101db5dbf6258df8c40c33a5debd6"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-motivation-intuition",
+        "moduleId": "motivation-and-model",
+        "depth": "support",
+        "kind": "note",
+        "title": "补充直觉：从固定窗口到随身记忆",
+        "markdown": "可以把 FNN 语言模型想成只能透过一个固定大小的窗口看前文，窗口外的词一律看不到。RNN 换了个思路：让网络带着一份随词更新的记忆（隐藏状态）走完整句，因此同一套参数就能处理任意长度的输入。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "intro-fnn-to-rnn"
+          ]
+        }
+      },
+      {
+        "id": "rnn-model-definition",
+        "moduleId": "motivation-and-model",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "RNN 模型与核心公式",
+        "markdown": "RNN 是一类能处理序列数据的神经网络，核心思想是用隐藏状态（hidden state）存储并传递序列中的时间依赖信息。与 FNN 不同，RNN 具有循环连接，在每个时间步执行相同操作，并用当前步的隐藏状态 $h_t$ 与下一步输入 $x_{t+1}$ 共同决定 $h_{t+1}$；而 $h_t$ 用于预测输出 $\\hat{y}_t$，通常是一个概率分布。\n\n其主要公式为：\n\n$$h_t = \\sigma(W_{xh} x_t + W_{hh} h_{t-1} + b_h)$$\n\n$$o_t = W_{hy} h_t + b_y$$\n\n$$\\hat{y}_t = \\operatorname{softmax}(o_t)$$\n\n其中 $o_t$ 是输出层的输入，$W_{xh}$ 是输入到隐藏层的权重矩阵，$W_{hh}$ 是隐藏层到隐藏层的权重矩阵，$W_{hy}$ 是隐藏层到输出层的权重矩阵，$b_h$ 与 $b_y$ 是偏置向量，$\\sigma$ 是非线性激活函数（如 tanh 或 ReLU）。RNN 是广义概念，包含 LSTM、GRU 等；本节中的 RNN 特指传统 RNN，也称 Vanilla RNN。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000107"
+              ],
+              "headingPath": [
+                "RNN 模型"
+              ],
+              "lineStart": 2673,
+              "lineEnd": 2697,
+              "assetRefs": [
+                "parts/part-0002/images/dfd4b3a74bdca27896aed9adf258595ad2b9f4ed2ebe970ccb2fc5737a215495.jpg"
+              ],
+              "excerptSha256": "464a65ef25bb4ca9e2717f3a0a0fdb1d5264ee171f40f1dad4dde0107f654959"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-recurrence-intuition",
+        "moduleId": "motivation-and-model",
+        "depth": "support",
+        "kind": "note",
+        "title": "补充说明：参数共享与循环连接",
+        "markdown": "三个权重矩阵 $W_{xh}$、$W_{hh}$、$W_{hy}$ 在整个序列的每个时间步都重复使用，这正是 RNN 参数共享的来源：无论句子多长，需要学习的参数总量不变。循环连接 $W_{hh}h_{t-1}$ 相当于把上一步的记忆按比例汇入当前步。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "rnn-model-definition"
+          ]
+        }
+      },
+      {
+        "id": "lm-objective",
+        "moduleId": "forward-and-bptt",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "RNN 语言模型的建模目标",
+        "markdown": "RNN 语言模型利用 RNN 学习词汇序列的统计规律，用于文本理解与生成。其目标是最大化给定词汇序列的联合概率：训练中不断调整参数，以最大化预测给定序列的准确性。由于每个词的概率都基于前面的词计算，这一目标实际上就是最大化各词条件概率的乘积，使模型学到序列中的依赖关系，从而更准确地预测下一个词。教材图 4.5 给出了 RNN 语言模型的整体架构。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000108"
+              ],
+              "headingPath": [
+                "RNN 语言模型架构与正反向传播"
+              ],
+              "lineStart": 2698,
+              "lineEnd": 2706,
+              "assetRefs": [
+                "parts/part-0002/images/6840bbd5bfaa33e29d8f3458eb119770ff8de974725476717408f527653335a1.jpg"
+              ],
+              "excerptSha256": "e92a54bbe78fc1934da3055fcb713f147d5ca618f010d007eb4ffb698bcfed4d"
+            }
+          ]
+        }
+      },
+      {
+        "id": "forward-pass",
+        "moduleId": "forward-and-bptt",
+        "depth": "core",
+        "kind": "procedure",
+        "title": "前向传播五步",
+        "markdown": "在每个时间步，RNN 语言模型的前向传播依次完成五步：\n\n1. 生成词嵌入：把输入词 $w_t$ 的独热向量经矩阵 $E$ 查表映射为词嵌入 $x_t = E w_t$。\n2. 计算隐藏状态：由词嵌入 $x_t$ 与上一步隐藏状态 $h_{t-1}$，用 $h_t = \\sigma(W_{xh} x_t + W_{hh} h_{t-1} + b_h)$ 得到 $h_t$，它蕴含截至第 $t$ 步可见序列的信息。\n3. 计算输出层输入：$o_t = W_{hy} h_t + b_y$。\n4. 计算概率分布：$\\hat{y}_t = \\operatorname{softmax}(o_t)$，得到下一个词在词表 $V$ 上的分布。\n5. 计算当前损失：用交叉熵得到第 $t$ 步损失\n\n$$L_t = -\\sum_{i=1}^{|V|} y_{t,i}\\log(\\hat{y}_{t,i})$$\n\n其中 $y_t$ 是期望下个词的独热编码向量。序列长度为 $T$ 时，总损失为 $L = \\sum_{t=1}^{T} L_t$。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000109"
+              ],
+              "headingPath": [
+                "■ 前向传播"
+              ],
+              "lineStart": 2707,
+              "lineEnd": 2726,
+              "assetRefs": [],
+              "excerptSha256": "e1ebc09216792f926978a428f9e64afcab2235fec3c8fa9345eb8074c3b669eb"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-forward-worked",
+        "moduleId": "forward-and-bptt",
+        "depth": "support",
+        "kind": "note",
+        "title": "补充：前向流水线与时间链",
+        "markdown": "把五步连起来看，前向传播是一条严格按时间步推进的流水线：第 $t$ 步的隐藏状态既喂给本步的输出层，又原样交给第 $t+1$ 步。也正因为存在 $h_{t-1}\\to h_t$ 这条链，后面 BPTT 的梯度必须跨越时间步回溯。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "forward-pass"
+          ]
+        }
+      },
+      {
+        "id": "backprop-bptt",
+        "moduleId": "forward-and-bptt",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "BPTT 反向传播",
+        "markdown": "RNN 语言模型的反向传播采用 BPTT（Backpropagation Through Time，随时间反向传播），把误差反向传播到每个时间步来计算梯度。与传统 BP 相比有三点区别：误差传播方向——BPTT 除从输出层向输入层传播外，还需沿时间步传播并累积各步梯度；计算依赖性——每个时间步的计算依赖前一时间步，需在整个时间序列上求梯度；适用数据类型——BPTT 面向时间序列数据，能捕捉时间步之间的依赖。\n\nBPTT 分两个环节：\n\n- 输出层：计算 $\\partial L_t/\\partial o_t = \\hat{y}_t - y_t$，据此更新 $W_{hy}$ 与 $b_y$，如 $\\partial L/\\partial W_{hy} = \\sum_{t=1}^{T}(\\hat{y}_t - y_t)h_t^\\top$。\n- 隐藏层：以 $W_{hh}$ 为例，因 $h_t$ 递归依赖 $h_{t-1}$ 直至 $h_1$，梯度需累加各时间步贡献：\n\n$$\\frac{\\partial h_t}{\\partial h_j} = \\prod_{k=j}^{t-1}\\frac{\\partial h_{k+1}}{\\partial h_k}$$\n\n$$\\frac{\\partial L}{\\partial W_{hh}} = \\sum_{t=1}^{T}\\sum_{j=1}^{t}\\frac{\\partial L_t}{\\partial \\hat{y}_t}\\frac{\\partial \\hat{y}_t}{\\partial h_t}\\left(\\prod_{k=j}^{t-1}\\frac{\\partial h_{k+1}}{\\partial h_k}\\right)\\frac{\\partial h_j}{\\partial W_{hh}}$$\n\n$W_{xh}$ 与 $b_h$ 的梯度结构相同。最后用梯度下降更新参数，例如 $W_{hh} \\leftarrow W_{hh} - \\eta\\,\\partial L/\\partial W_{hh}$。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000110"
+              ],
+              "headingPath": [
+                "■ 反向传播"
+              ],
+              "lineStart": 2727,
+              "lineEnd": 2806,
+              "assetRefs": [
+                "parts/part-0002/images/decd893beae2d63f1f7ef23d796b230f8ff8cf36df822e4039007258059014a4.jpg",
+                "parts/part-0002/images/692854cd25e27705026d10d9b113203a6efe4535295e396a11247b18634287cf.jpg"
+              ],
+              "excerptSha256": "97cd0dbea6a5b33199ee0e9f858981555d179dc1c932d3d3fe15d4592a2a1c2c"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-bptt-intuition",
+        "moduleId": "forward-and-bptt",
+        "depth": "support",
+        "kind": "note",
+        "title": "补充：连乘项从何而来",
+        "markdown": "BPTT 与普通 BP 的关键差别就在那条连乘项 $\\prod_{k=j}^{t-1}\\partial h_{k+1}/\\partial h_k$：时间跨度 $t-j$ 越大，参与的雅可比矩阵越多。这条连乘正是下一节梯度消失与爆炸的根源。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "backprop-bptt"
+          ]
+        }
+      },
+      {
+        "id": "gradient-vanish-explode-causes",
+        "moduleId": "gradient-pathology",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "梯度消失与爆炸的成因",
+        "markdown": "用 BPTT 训练 RNN 时，很容易出现梯度消失或梯度爆炸。梯度消失指反向传播中梯度逐渐缩小到接近零，参数几乎无法更新，影响收敛与性能；梯度爆炸指梯度逐渐增大，使参数更新过大甚至溢出，训练不稳定、无法收敛或结果不可预测。二者都严重限制模型的深度与复杂度。\n\n成因在于雅可比矩阵连乘。单步雅可比为\n\n$$\\frac{\\partial h_{k+1}}{\\partial h_k} = W_{xh}^\\top\\,\\mathrm{diag}\\left(\\sigma'(W_{xh}x_{k+1}+W_{hh}h_k+b_h)\\right)$$\n\n其 2-范数（最大奇异值）小于 1 时具有收缩作用，大于 1 时具有扩张作用。由 2-范数的次可乘性可得\n\n$$\\left\\|\\frac{\\partial h_{k+1}}{\\partial h_k}\\right\\|_2 \\le \\left\\|W_{xh}^\\top\\right\\|_2\\cdot\\left\\|\\mathrm{diag}\\left(\\sigma'(\\cdot)\\right)\\right\\|_2$$\n\n激活函数导数项取值在 0 与 1 之间（Sigmoid 导数范围为 $(0,0.25]$），因此主要看 $\\left\\|W_{xh}^\\top\\right\\|_2$：当它不超过 1 时连乘收缩，仅当它大于 1 时连乘才可能扩张。$t-j$ 较大时，多个雅可比矩阵连乘会快速放大收缩或扩张，分别导致梯度消失与梯度爆炸。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000111"
+              ],
+              "headingPath": [
+                "■ 梯度消失与梯度爆炸"
+              ],
+              "lineStart": 2807,
+              "lineEnd": 2808,
+              "assetRefs": [],
+              "excerptSha256": "23a1f19e8d8fc9aaee021f97cbf8a62f9273742780379fc78ce32836eef6ae71"
+            },
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000112"
+              ],
+              "headingPath": [
+                "为什么会产生梯度消失与爆炸？"
+              ],
+              "lineStart": 2809,
+              "lineEnd": 2848,
+              "assetRefs": [],
+              "excerptSha256": "4b0d8c2b054fccae1024bd83fb5c87257991f32fad1ece2de487e8049962e58a"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-jacobian-intuition",
+        "moduleId": "gradient-pathology",
+        "depth": "support",
+        "kind": "note",
+        "title": "补充：连乘的累积效应",
+        "markdown": "直观地说，每往回传一个时间步就要乘上一个雅可比矩阵。若这些矩阵的放大倍数普遍小于 1，连乘会指数式缩小到 0；若普遍大于 1，则会指数式膨胀。问题不在某一步，而在步数乘以每步倍数的累积效应。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "gradient-vanish-explode-causes"
+          ]
+        }
+      },
+      {
+        "id": "gradient-impact-longrange",
+        "moduleId": "gradient-pathology",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "对长距依赖的影响",
+        "markdown": "梯度消失与梯度爆炸都会让 RNN 语言模型在处理较长文本时难以捕捉长距离依赖。梯度消失意味着较早时间步的信息对当前误差影响极小甚至为零：例如句子 The dog barked loudly because it saw a stranger. 中，dog 与 stranger 对预测 it 提供关键信息，但梯度消失使这些信息无法有效传到 it 处，模型难以据此调整参数，削弱长距依赖的学习。梯度爆炸机制不同，它使权重更新过大、参数不稳定，导致输出更随机、与前面时间步不相关。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000113"
+              ],
+              "headingPath": [
+                "对 RNN 语言模型有何影响？"
+              ],
+              "lineStart": 2849,
+              "lineEnd": 2860,
+              "assetRefs": [],
+              "excerptSha256": "c567969cd6d6bea805017fbf0c936b14f5955afbd545502005231adfe5e47d9b"
+            }
+          ]
+        }
+      },
+      {
+        "id": "gradient-remedies",
+        "moduleId": "remedies",
+        "depth": "core",
+        "kind": "procedure",
+        "title": "缓解梯度问题的常用手段",
+        "markdown": "针对梯度消失与爆炸，已有多种缓解手段：\n\n- 引入门控机制：通过输入门、遗忘门、输出门等门精细控制信息流动，在较长时间序列中保留重要信息并防止梯度过大，显著缓解两类问题（详见第 4.4.1 节 LSTM 与 GRU）。\n- 梯度裁剪：主要针对梯度爆炸，设定阈值 threshold，当梯度 2-范数超过阈值时按\n\n$$g_i \\leftarrow g_i \\times \\frac{\\mathrm{threshold}}{\\|g_i\\|_2}$$\n\n缩放。实现简单，但阈值需要权衡：过小会过度裁剪、拖慢训练，过大则难以防爆。\n- 合适的权重初始化：Xavier（Glorot）初始化适用于 Sigmoid 或 tanh，保持输入输出方差一致；He 初始化针对 ReLU 及其变体，主要依据输入节点数 $n_{in}$ 设置初值。\n\n此外还可结合自适应学习率（如 Adam）、Leaky ReLU/PReLU、批量归一化、层归一化与 Dropout、$\\ell_2$ 正则化等。实际中通常综合运用梯度裁剪、参数初始化等手段。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000114"
+              ],
+              "headingPath": [
+                "如何缓解？"
+              ],
+              "lineStart": 2861,
+              "lineEnd": 2894,
+              "assetRefs": [],
+              "excerptSha256": "abfaaaa13f0d1a8086840eb1d55f6b721bbd8e662720660f70960a31346760dc"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-clipping-worked",
+        "moduleId": "remedies",
+        "depth": "support",
+        "kind": "worked-example",
+        "title": "补充算例：梯度裁剪做了什么",
+        "markdown": "以梯度裁剪为例，它不改变梯度方向，只按比例缩小长度：当 $\\|g_i\\|_2$ 为 10、threshold 为 5 时，梯度会被整体乘以 5/10=0.5，方向不变、步长减半。这能压住梯度爆炸的瞬时冲高，却无法补回已被梯度消失抹掉的远期信息——后者主要靠门控结构解决。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "gradient-remedies"
+          ]
+        }
+      },
+      {
+        "id": "pros-cons",
+        "moduleId": "pros-and-limits",
+        "depth": "core",
+        "kind": "comparison",
+        "title": "优势与局限性",
+        "markdown": "优点（除词嵌入表征与泛化能力外）：\n\n- 处理不同长度的序列：无论序列多长都使用相同权重矩阵，参数共享大幅减少需学习参数，并能处理变长输入。\n- 捕获长距依赖关系：相比 FNN 语言模型，RNN 语言模型捕捉长距依赖的能力更强。\n\n局限性：RNN 语言模型同样具有 FNN 语言模型过度消耗训练数据、解释性差等缺陷，此外还存在梯度消失与梯度爆炸——二者都源于反向传播，导致参数无法有效更新，并制约其捕获长距依赖的能力。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000115"
+              ],
+              "headingPath": [
+                "优势与局限性"
+              ],
+              "lineStart": 2895,
+              "lineEnd": 2896,
+              "assetRefs": [],
+              "excerptSha256": "5bfa55052576e113bd63e377dbd226cb1bee20e13638c3b65dda3b15469e44d4"
+            },
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000116"
+              ],
+              "headingPath": [
+                "■ 优点"
+              ],
+              "lineStart": 2897,
+              "lineEnd": 2904,
+              "assetRefs": [],
+              "excerptSha256": "0b3aed754af380cc374b469f28b9bb297604dbde132c379eeb521672a8701397"
+            },
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000117"
+              ],
+              "headingPath": [
+                "■ 局限性"
+              ],
+              "lineStart": 2905,
+              "lineEnd": 2910,
+              "assetRefs": [],
+              "excerptSha256": "4c87b252686fe6fe8304ffbb7c91a20b41fd792078cee63b630b44aac2559c7c"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-fnn-rnn-comparison",
+        "moduleId": "pros-and-limits",
+        "depth": "support",
+        "kind": "comparison",
+        "title": "补充对比：FNN 与 RNN 语言模型",
+        "markdown": "把 FNN 与 RNN 语言模型放在同一组维度上对比：\n\n| 维度 | FNN 语言模型 | RNN 语言模型 |\n|---|---|---|\n| 上下文范围 | 固定窗口 | 任意长度，经隐藏状态累积 |\n| 参数 | 随窗口线性增长 | $W_{xh}$、$W_{hh}$、$W_{hy}$ 跨时间步共享 |\n| 长距依赖 | 弱 | 更强，但受梯度问题制约 |\n| 主要风险 | 窗口外信息丢失 | 梯度消失或爆炸 |\n\n可见 RNN 用参数共享换来变长处理与更强的长距建模，但也把梯度稳定性问题引入训练。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "pros-cons"
+          ]
+        }
+      },
+      {
+        "id": "activation-card",
+        "moduleId": "activation-toolbox",
+        "depth": "core",
+        "kind": "table",
+        "title": "知识卡片：常见激活函数及其导数",
+        "markdown": "知识卡片 4.3 汇总了常见激活函数及其导数，是理解梯度问题的工具：\n\n- Sigmoid：$\\sigma(x)=\\frac{1}{1+e^{-x}}$，$\\sigma'(x)=\\sigma(x)(1-\\sigma(x))$。把输入映射到 $(0,1)$，导数范围 $(0,0.25]$；导数简单、适合反向传播，但输入过大或过小时梯度趋近 0，且指数运算开销大。\n- tanh：$\\sigma(x)=\\frac{e^{x}-e^{-x}}{e^{x}+e^{-x}}$，$\\sigma'(x)=1-\\sigma^2(x)$。映射到 $(-1,1)$，导数范围 $(0,1)$，输出中心对称于 0，利于收敛；同样存在梯度饱和与指数计算问题。\n- ReLU：$\\sigma(x)=\\max(0,x)$，$\\sigma'(x)=1\\,(x>0)$、$0\\,(x\\le 0)$。计算简单高效，正区间梯度恒为 1 不饱和；但负区间梯度为 0，会出现 dying ReLU。\n- Leaky ReLU：$\\sigma(x)=x\\,(x>0)$、$\\alpha x\\,(x\\le0)$，导数对应 $1$ 或 $\\alpha$，$\\alpha$ 常取较小值（如 0.01），用于缓解 dying ReLU；若 $\\alpha$ 可学习则称为 PReLU。\n\n此外，教材在本节末尾指出：RNN 需按时间步顺序计算、无法并行，这同样限制了训练速度。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000118"
+              ],
+              "headingPath": [
+                "知识卡片 4.3 — 常见的激活函数及其导数."
+              ],
+              "lineStart": 2911,
+              "lineEnd": 2953,
+              "assetRefs": [
+                "parts/part-0002/images/572f2c18ce0af1e8b0b874b90d2e326c307f55958db1c858e80ce7fd552692ab.jpg",
+                "parts/part-0002/images/0fdab2d2b6262d2fc16d8a793893e9f474e3829f107bf695a591e322720a702c.jpg",
+                "parts/part-0002/images/29d7e614bb38b431bf13f1aa0d22f3fbf7e5c900cd1f374dfc13776cb1af5403.jpg",
+                "parts/part-0002/images/b3508d91b5ed81b5e9e12164e2bb874adbf0546fc353847c3bc4562b53a97d21.jpg"
+              ],
+              "excerptSha256": "3267fba073f3cc7df2aa5a1c3fecfa09696b2147eafc164f8b406cd67a7e756e"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-activation-choice",
+        "moduleId": "activation-toolbox",
+        "depth": "support",
+        "kind": "note",
+        "title": "补充：从梯度角度选激活函数",
+        "markdown": "从梯度角度看，Sigmoid 导数上限只有 0.25，连乘时天然容易收缩到消失；tanh 导数上限为 1、输出零中心，通常优于 Sigmoid；ReLU 在正区间梯度恒为 1，能缓解饱和与消失，但要警惕负区间的 dying ReLU，可用 Leaky ReLU/PReLU 兜底。这也说明教材为何把激活函数与初始化并列列为缓解梯度问题的手段。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "activation-card"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "gradient-behavior-check",
+        "type": "formative-check",
+        "title": "梯度连乘行为判断",
+        "anchorBlockId": "model-jacobian-intuition",
+        "moduleId": "gradient-pathology",
+        "depth": "core",
+        "outcomeRefs": [
+          "diagnose-gradient"
+        ],
+        "learningPurpose": "检查学习者能否根据雅可比矩阵范数判断梯度会收缩还是扩张，并解释其对长距依赖的影响。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "gradient-vanish-explode-causes"
+          ]
+        },
+        "config": {
+          "attempts": 2,
+          "format": "multiple-choice"
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "给定单步雅可比矩阵 2-范数均小于 1 的 RNN，请判断随回溯步数增加梯度会发生什么，并说明原因。教材依据：雅可比矩阵 2-范数小于 1 时具有收缩作用，连乘会快速缩小，导致梯度消失。"
+        }
+      }
+    ]
+  },
+  "subtitle": "神经语言模型",
+  "clusterId": "chapter-4",
+  "clusterIds": [
+    "chapter-4"
+  ],
+  "role": "branch",
+  "related": [],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000106"
+      ],
+      "headingPath": [
+        "RNN 语言模型"
+      ],
+      "lineStart": 2669,
+      "lineEnd": 2672,
+      "assetRefs": [],
+      "excerptSha256": "b30fbbe916e49ea0ecda000bec7efb23418101db5dbf6258df8c40c33a5debd6"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000107"
+      ],
+      "headingPath": [
+        "RNN 模型"
+      ],
+      "lineStart": 2673,
+      "lineEnd": 2697,
+      "assetRefs": [
+        "parts/part-0002/images/dfd4b3a74bdca27896aed9adf258595ad2b9f4ed2ebe970ccb2fc5737a215495.jpg"
+      ],
+      "excerptSha256": "464a65ef25bb4ca9e2717f3a0a0fdb1d5264ee171f40f1dad4dde0107f654959"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000108"
+      ],
+      "headingPath": [
+        "RNN 语言模型架构与正反向传播"
+      ],
+      "lineStart": 2698,
+      "lineEnd": 2706,
+      "assetRefs": [
+        "parts/part-0002/images/6840bbd5bfaa33e29d8f3458eb119770ff8de974725476717408f527653335a1.jpg"
+      ],
+      "excerptSha256": "e92a54bbe78fc1934da3055fcb713f147d5ca618f010d007eb4ffb698bcfed4d"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000109"
+      ],
+      "headingPath": [
+        "■ 前向传播"
+      ],
+      "lineStart": 2707,
+      "lineEnd": 2726,
+      "assetRefs": [],
+      "excerptSha256": "e1ebc09216792f926978a428f9e64afcab2235fec3c8fa9345eb8074c3b669eb"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000110"
+      ],
+      "headingPath": [
+        "■ 反向传播"
+      ],
+      "lineStart": 2727,
+      "lineEnd": 2806,
+      "assetRefs": [
+        "parts/part-0002/images/decd893beae2d63f1f7ef23d796b230f8ff8cf36df822e4039007258059014a4.jpg",
+        "parts/part-0002/images/692854cd25e27705026d10d9b113203a6efe4535295e396a11247b18634287cf.jpg"
+      ],
+      "excerptSha256": "97cd0dbea6a5b33199ee0e9f858981555d179dc1c932d3d3fe15d4592a2a1c2c"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000111"
+      ],
+      "headingPath": [
+        "■ 梯度消失与梯度爆炸"
+      ],
+      "lineStart": 2807,
+      "lineEnd": 2808,
+      "assetRefs": [],
+      "excerptSha256": "23a1f19e8d8fc9aaee021f97cbf8a62f9273742780379fc78ce32836eef6ae71"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000112"
+      ],
+      "headingPath": [
+        "为什么会产生梯度消失与爆炸？"
+      ],
+      "lineStart": 2809,
+      "lineEnd": 2848,
+      "assetRefs": [],
+      "excerptSha256": "4b0d8c2b054fccae1024bd83fb5c87257991f32fad1ece2de487e8049962e58a"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000113"
+      ],
+      "headingPath": [
+        "对 RNN 语言模型有何影响？"
+      ],
+      "lineStart": 2849,
+      "lineEnd": 2860,
+      "assetRefs": [],
+      "excerptSha256": "c567969cd6d6bea805017fbf0c936b14f5955afbd545502005231adfe5e47d9b"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000114"
+      ],
+      "headingPath": [
+        "如何缓解？"
+      ],
+      "lineStart": 2861,
+      "lineEnd": 2894,
+      "assetRefs": [],
+      "excerptSha256": "abfaaaa13f0d1a8086840eb1d55f6b721bbd8e662720660f70960a31346760dc"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000115"
+      ],
+      "headingPath": [
+        "优势与局限性"
+      ],
+      "lineStart": 2895,
+      "lineEnd": 2896,
+      "assetRefs": [],
+      "excerptSha256": "5bfa55052576e113bd63e377dbd226cb1bee20e13638c3b65dda3b15469e44d4"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000116"
+      ],
+      "headingPath": [
+        "■ 优点"
+      ],
+      "lineStart": 2897,
+      "lineEnd": 2904,
+      "assetRefs": [],
+      "excerptSha256": "0b3aed754af380cc374b469f28b9bb297604dbde132c379eeb521672a8701397"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000117"
+      ],
+      "headingPath": [
+        "■ 局限性"
+      ],
+      "lineStart": 2905,
+      "lineEnd": 2910,
+      "assetRefs": [],
+      "excerptSha256": "4c87b252686fe6fe8304ffbb7c91a20b41fd792078cee63b630b44aac2559c7c"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000118"
+      ],
+      "headingPath": [
+        "知识卡片 4.3 — 常见的激活函数及其导数."
+      ],
+      "lineStart": 2911,
+      "lineEnd": 2953,
+      "assetRefs": [
+        "parts/part-0002/images/572f2c18ce0af1e8b0b874b90d2e326c307f55958db1c858e80ce7fd552692ab.jpg",
+        "parts/part-0002/images/0fdab2d2b6262d2fc16d8a793893e9f474e3829f107bf695a591e322720a702c.jpg",
+        "parts/part-0002/images/29d7e614bb38b431bf13f1aa0d22f3fbf7e5c900cd1f374dfc13776cb1af5403.jpg",
+        "parts/part-0002/images/b3508d91b5ed81b5e9e12164e2bb874adbf0546fc353847c3bc4562b53a97d21.jpg"
+      ],
+      "excerptSha256": "3267fba073f3cc7df2aa5a1c3fecfa09696b2147eafc164f8b406cd67a7e756e"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    2675,
+    943
+  ],
+  "scale": 0.92
+}

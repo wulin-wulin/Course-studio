@@ -1,0 +1,488 @@
+{
+  "id": "point-4-5",
+  "title": "词嵌入：Word2vec",
+  "shortSummary": "用 Skip-gram 与 CBOW 从上下文学习稠密词向量，使语义相近的词在向量空间接近。",
+  "keyTerms": [
+    "Word2vec",
+    "Skip-gram",
+    "CBOW",
+    "词向量",
+    "负采样"
+  ],
+  "animationType": "word2vecTraining",
+  "animationSuggestion": "用二维散点展示词向量随窗口滑动逐步移动，高亮当前中心词与上下文词及其更新方向，并用折线显示损失下降；支持重播同一训练轨迹，也支持重新生成负采样样本。",
+  "difficulty": "进阶",
+  "importance": 0.9,
+  "prerequisites": [],
+  "origin": "textbook",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "concept-mechanism-comparison",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "保留教材的词嵌入目标、CBOW/Skip-gram 目标函数、负采样采样分布与优缺点结论，围绕机制理解补充直觉、流程拆解、对比与检查。",
+      "estimatedMinutes": 18,
+      "outcomes": [
+        {
+          "id": "explain-embedding-goal",
+          "text": "解释为什么要把词从独热编码映射到稠密向量，以及这种映射带来哪些语义性质。"
+        },
+        {
+          "id": "model-cbow",
+          "text": "描述 CBOW 用上下文预测中心词的架构与目标函数。"
+        },
+        {
+          "id": "model-skipgram",
+          "text": "描述 Skip-gram 用中心词预测上下文的架构与目标函数。"
+        },
+        {
+          "id": "apply-negative-sampling",
+          "text": "说明负采样如何降低 softmax 计算代价，并解释采样分布与参数 α 的作用。"
+        },
+        {
+          "id": "evaluate-limits",
+          "text": "评价 Word2vec 的优势，并指出静态表示与忽略全局共现两类局限。"
+        }
+      ],
+      "misconceptions": [
+        "把 Word2vec 输出的词向量维度误认为等于词汇表大小 |V|，实际上词向量维度 d 远小于 |V|。",
+        "认为 CBOW 与 Skip-gram 只是输入输出颠倒，二者在低频词表现、计算量和适用场景上并不等价。",
+        "把负采样理解为用负的词向量替换正样本，实际上负样本是随机采样的、不与该中心词共现的词对。"
+      ],
+      "modules": [
+        {
+          "id": "motivation",
+          "title": "问题导入：从独热编码到稠密词向量",
+          "role": "concept-intro",
+          "outcomeRefs": [
+            "explain-embedding-goal"
+          ],
+          "order": 0
+        },
+        {
+          "id": "cbow",
+          "title": "CBOW：用上下文预测中心词",
+          "role": "mechanism",
+          "outcomeRefs": [
+            "model-cbow"
+          ],
+          "order": 1
+        },
+        {
+          "id": "skipgram",
+          "title": "Skip-gram：用中心词预测上下文",
+          "role": "mechanism-comparison",
+          "outcomeRefs": [
+            "model-skipgram",
+            "model-cbow"
+          ],
+          "order": 2
+        },
+        {
+          "id": "negative-sampling",
+          "title": "负采样：降低 softmax 代价",
+          "role": "mechanism",
+          "outcomeRefs": [
+            "apply-negative-sampling"
+          ],
+          "order": 3
+        },
+        {
+          "id": "strengths-limits",
+          "title": "优势、局限与检查",
+          "role": "evaluation",
+          "outcomeRefs": [
+            "evaluate-limits"
+          ],
+          "order": 4
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-embedding-goal",
+          "model-cbow",
+          "model-skipgram",
+          "apply-negative-sampling",
+          "evaluate-limits"
+        ],
+        "method": "完成对比判断与负采样小练习，并说明每一步对应教材中的目标函数。",
+        "successCriteria": [
+          "能写出 CBOW 与 Skip-gram 的目标函数并指出预测方向",
+          "能说明负采样为什么避免遍历整个词汇表，并解释 α=0.75 的平滑效果",
+          "能举出至少一条静态表示或全局信息缺失带来的局限"
+        ],
+        "summaryBlockId": "model-summary",
+        "nextPointId": "point-4-6"
+      }
+    },
+    "blocks": [
+      {
+        "id": "textbook-motivation",
+        "moduleId": "motivation",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "教材：词嵌入的目标与动机",
+        "markdown": "FNN 与 RNN 语言模型虽然也能在训练中获得词嵌入，但在捕捉词汇语义关系、处理新词或低频词上存在不足，计算复杂度也较高。为此出现了 Word2vec、GloVe、ELMo 等专门的词嵌入模型，它们的共性目标是：把词语映射到一个低维的连续向量空间中，使词汇的向量表示能够捕捉语义信息；手段上利用词语的上下文（Word2vec 用局部上下文窗口，GloVe 用全局共现矩阵，ELMo 用双向语言模型）；并且都在大规模未标注文本上做无监督学习。\n\n教材指出，独热编码虽然形式上高维，但有效维度仅为 1：对 ℝⁿ 维独热向量有约束 $\\sum_{i=1}^{n} x_i = 1,\\ x_i \\in \\{0,1\\}$，自由度只有 1，信息量等价于一个类别索引。根据 Cover 定理，把词映射到稠密连续空间可获得两点优势：一是增强语义的线性可分性，语义相近的词更接近、差异大的词更易被线性超平面分隔；二是实现非线性语义关系的线性化，例如经典的“国王 − 男人 + 女人 ≈ 女王”。\n\nWord2vec 是 Tomas Mikolov 及其 Google 同事在 2013 年提出的高效词嵌入模型。其核心思想是“词汇的语义由上下文决定”，通过上下文学习每个词的向量表示，使语义相近的词在向量空间中彼此靠近；它包含 CBOW 与 Skip-gram 两种架构。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000132"
+              ],
+              "headingPath": [
+                "词嵌入：Word2vec"
+              ],
+              "lineStart": 3321,
+              "lineEnd": 3336,
+              "assetRefs": [],
+              "excerptSha256": "8990736e5e4f9069a099e0fd98e02c7b1120d2fe42d960840a8d2e1debe4fb20"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-intuition",
+        "moduleId": "motivation",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "补充直觉：为什么稠密向量能表达语义",
+        "markdown": "可以把词嵌入想象成给每个词在地图上标一个坐标：独热编码把每个词放在互不相连的孤岛上，任意两个词的距离都差不多；稠密向量则把词放进同一张地图，坐标相近就代表用法相近。\n\n为什么“有效维度只有 1”值得强调？独热向量看起来有 $|V|$ 个分量，但由于只有一个位置为 1、且所有分量之和恒为 1，各分量完全相关，真正能变化的信息只有“是哪个词”这一项。把词压到 $d$ 维稠密空间（通常几百维，远小于 $|V|$），相当于用少量连续数字共享语义特征，例如“皇室成员”这类方向，因此才可能出现“国王 − 男人 + 女人 ≈ 女王”这样的线性关系。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-motivation"
+          ]
+        }
+      },
+      {
+        "id": "textbook-cbow",
+        "moduleId": "cbow",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材：CBOW 的目标函数与架构",
+        "markdown": "CBOW（Continuous Bag of Words，连续词袋）利用中心词的上下文词汇预测中心词。设词汇表为 $V$、窗口大小为 $m$、中心词为 $w_t$，其上下文为 $C_t = \\{w_{t-m}, \\ldots, w_{t-1}, w_{t+1}, \\ldots, w_{t+m}\\}$，目标是最大化给定上下文时中心词出现的概率：\n\n$$\\max \\sum_{w_t \\in \\text{Corpus}} \\log p(w_t \\mid C_t)$$\n\n具体计算分两步。Step 1：把 $C_t$ 中每个词的独热向量 $x_i \\in \\mathbb{R}^{|V|}$ 用可学习权重矩阵 $W \\in \\mathbb{R}^{|V| \\times d}$ 映射为词嵌入，再通过求平均或求和得到上下文向量 $h_t \\in \\mathbb{R}^{d}$，其中 $d$ 是词嵌入维度：\n\n$$h_t = \\frac{1}{2m} \\sum_{w_i \\in C_t} W^{\\top} x_i$$\n\nStep 2：用权重矩阵 $W^{\\prime} \\in \\mathbb{R}^{|V| \\times d}$ 把 $h_t$ 映射为长度 $|V|$ 的向量 $W^{\\prime} h_t$，经 softmax 得到词汇表上的概率分布。记 $w_t$ 在 $V$ 中的索引为 $j(w_t)$，并用 $w_{w_t}^{\\prime}$ 表示 $W^{\\prime}$ 的第 $j(w_t)$ 行，则：\n\n$$\\log p(w_t \\mid C_t) = \\frac{\\exp(w_{w_t}^{\\prime} \\cdot h_t)}{\\sum_{j=1}^{|V|} \\exp(w_j^{\\prime} \\cdot h_t)}$$\n\n教材总结其优点：每个训练实例的计算复杂度与上下文大小有关，与整个语料库词汇量无关，因此训练较快；高频词上下文更丰富，处理高频词时通常比 Skip-gram 更好。缺点：把上下文当成词袋而忽略词序，会丢失部分语义；对低频词效果较差，因为其上下文不足以准确预测词嵌入。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000133"
+              ],
+              "headingPath": [
+                "CBOW 模型"
+              ],
+              "lineStart": 3337,
+              "lineEnd": 3375,
+              "assetRefs": [
+                "parts/part-0002/images/c6937bee98cfb416e2f27e557e1cb34da12dac06df4e133ba3c5af46d8092770.jpg"
+              ],
+              "excerptSha256": "ba71521d551d8af5dc2bcf23358ffd1aca5fb1f738791478d559e54c2d7ff888"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-cbow-flow",
+        "moduleId": "cbow",
+        "depth": "support",
+        "kind": "worked-example",
+        "title": "补充：CBOW 一次前向计算怎么走",
+        "markdown": "以窗口 $m=2$、上下文为“The cat is walking in the bedroom”中某个中心词为例，CBOW 的一次计算可以按下面顺序理解：\n\n1. 取上下文 4 个词（左右各 2 个），每个词查 $W$ 得到 $d$ 维词向量；\n2. 对这 4 个向量求平均，得到上下文向量 $h_t$，这一步把“有哪些上下文词”压缩成一个定长向量，也正因为平均交换了词序，才被称为“词袋”；\n3. 用 $W^{\\prime}$ 把 $h_t$ 变回 $|V|$ 维打分，softmax 后读出中心词位置的概率；\n4. 训练时提高正确中心词的概率，参数 $W$ 与 $W^{\\prime}$ 一起更新。\n\n注意 $W$ 与 $W^{\\prime}$ 都是 $|V| \\times d$ 的矩阵：$d$ 是我们指定的词向量维度，并非词汇表大小。训练完成后，通常用 $W$ 中对应的行作为每个词的最终词向量。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-cbow"
+          ]
+        }
+      },
+      {
+        "id": "textbook-skipgram",
+        "moduleId": "skipgram",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材：Skip-gram 的目标函数与架构",
+        "markdown": "Skip-gram（跳字）通过预测给定词汇的上下文词来学习词嵌入。给定中心词 $w_t$，目标是准确预测其上下文词 $w_{t+j}$。设上下文窗口大小为 $c$，则 $j$ 取值范围是 $-c$ 到 $c$ 且 $j \\neq 0$，目标函数为：\n\n$$\\max \\frac{1}{W} \\sum_{t=1}^{W} \\sum_{-c \\le j \\le c,\\ j \\neq 0} \\log P(w_{t+j} \\mid w_t)$$\n\n其中 $W$ 是语料库中的词汇总数。计算同样分两步。Step 1：把中心词 $w_t$ 的独热向量 $x_t \\in \\mathbb{R}^{|V|}$ 用权重矩阵 $W \\in \\mathbb{R}^{|V| \\times d}$ 映射为 $d$ 维词嵌入 $h_t$：\n\n$$h_t = W^{\\top} x_t$$\n\nStep 2：用共享矩阵 $W^{\\prime} \\in \\mathbb{R}^{|V| \\times d}$ 与 softmax 计算每个上下文词的概率。记 $w_{t+j}$ 的索引为 $i(w_{t+j})$，则：\n\n$$p(w_{t+j} \\mid w_t) = \\frac{\\exp(w_{w_{t+j}}^{\\prime} \\cdot h_t)}{\\sum_{i=1}^{|V|} \\exp(w_i^{\\prime} \\cdot h_t)}$$\n\n教材总结其优点：在处理低频词时比 CBOW 更好，因为用目标词预测多个上下文词，能更充分捕捉低频词的语义信息；也能更好捕捉词语之间的细粒度语义关系。缺点：一个中心词要预测多个上下文词，计算复杂度高、训练时间较长。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000134"
+              ],
+              "headingPath": [
+                "Skip-gram 模型"
+              ],
+              "lineStart": 3376,
+              "lineEnd": 3416,
+              "assetRefs": [
+                "parts/part-0002/images/a9c47a2e2c59eb413be43289ce134b4c7e78e081741edba7fdc741a3c2eaa35a.jpg"
+              ],
+              "excerptSha256": "d372190b91d71f932d00afebecf2aae9507a83bf3124a53b582e75edc6302fda"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-compare",
+        "moduleId": "skipgram",
+        "depth": "support",
+        "kind": "comparison",
+        "title": "补充：CBOW 与 Skip-gram 对比",
+        "markdown": "把两种架构放在同一组维度上比较，能更清楚它们为什么在不同场景各有所长：\n\n| 比较维度 | CBOW | Skip-gram |\n|---|---|---|\n| 预测方向 | 上下文 → 中心词 | 中心词 → 上下文 |\n| 上下文向量 | 对多个上下文词向量求平均得到 $h_t$ | 单个中心词向量 $h_t$ 直接作为输入 |\n| 每实例预测目标 | 1 个中心词 | 多个上下文词（约 $2c$ 个） |\n| 计算量 | 较小，训练较快 | 较大，训练较慢 |\n| 低频词 | 效果较差 | 效果较好 |\n| 高频词 | 通常更好 | 相对较弱 |\n| 词序 | 平均后丢失词序 | 逐个上下文词预测，信息更细 |\n\n两者共享同一个核心假设“语义由上下文决定”，差别在于谁预测谁：CBOW 把上下文聚合成一个信号去猜中心词，Skip-gram 用中心词去解释周围每一个位置。因此选择时可先问：语料里低频词多不多？算力是否紧张？",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-cbow",
+            "textbook-skipgram"
+          ]
+        }
+      },
+      {
+        "id": "textbook-negative-sampling",
+        "moduleId": "negative-sampling",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材：负采样的动机、目标与采样分布",
+        "markdown": "CBOW 与 Skip-gram 都要用 softmax 在整个词汇表上做归一化：遍历每个词做一次点积与指数运算再求和。当词汇表很大时，这个代价极高。负采样（Negative Sampling）通过引入负样本来简化训练，避免计算完整归一化分布。\n\n教材用识别猫科动物的例子类比：与其逐一检查保护区里每种动物是否属于猫科（像 softmax 遍历全词表），不如只观察正样本（狮子）和少量随机负样本（大象、犀牛、鹦鹉）来学习关键特征。负采样只观察正样本和少量随机负样本，就能学到判别性特征。\n\n在 Skip-gram 中，位于相同上下文的词对是“正样本”，不在同一上下文的是“负样本”。模型目标是最大化正样本相似性、最小化负样本相似性。设中心词 $w$ 与上下文词 $c$ 的嵌入为 $v_w$ 与 $v_c$，目标可写为：\n\n$$\\log \\sigma(v_c \\cdot v_w) + \\sum_{i=1}^{k} \\mathbb{E}_{w_i \\sim p(w)}\\left[\\log \\sigma(-v_c \\cdot v_{w_i})\\right]$$\n\n其中左边是正样本损失，右边是负样本损失，$k$ 是每个正样本构建的负样本数。围绕上式有两个问题：\n\n- 如何选取 $k$？训练集较小时通常选较大 $k$，以增强判别能力、避免过拟合；实际中常取 $2 \\le k \\le 20$。\n- 采样分布 $p(w)$ 是什么？负采样不直接按词频采样，而引入词频指数 $\\alpha$：\n\n$$p(w_i) = \\frac{f_i^{\\alpha}}{\\sum_{i=1}^{|V|} f_i^{\\alpha}}$$\n\n其中 $f_i$ 是词 $w_i$ 的词频，$\\alpha$ 通常取 0.75。这是基于实验的经验值，能适当降低高频词概率、提高低频词采样概率；Mikolov 等人的实验表明 $\\alpha = 0.75$ 明显优于按词频（$\\alpha=1$）和均匀分布（$\\alpha=0$）。拓展到整个训练集后，最终目标函数为：\n\n$$\\sum_{(c,w) \\in D} \\log \\sigma(v_c \\cdot v_w) + \\sum_{(c,w) \\in D^{\\prime}} \\log \\sigma(-v_c \\cdot v_w)$$\n\n其中 $D$ 是所有正样本集合，$D^{\\prime}$ 是采样得到的负样本集合。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000135"
+              ],
+              "headingPath": [
+                "负采样"
+              ],
+              "lineStart": 3417,
+              "lineEnd": 3466,
+              "assetRefs": [],
+              "excerptSha256": "7de9dbd86c749ce00449927d769644e4a37cb572404c5bd5c02a1b3b37464c8e"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-sampling-example",
+        "moduleId": "negative-sampling",
+        "depth": "support",
+        "kind": "example",
+        "title": "补充：α 如何改变采样概率",
+        "markdown": "教材给出一个只有三个词的例子：the、cat、bedroom 的词频分别为 100、10、1。把它们代进 $p(w_i) = f_i^{\\alpha} / \\sum_j f_j^{\\alpha}$ 可以直观看到平滑效果：\n\n| 词汇 | $\\alpha=1$（按词频） | $\\alpha=0$（均匀） | $\\alpha=0.75$ |\n|---|---|---|---|\n| the | 0.901 | 0.333 | 0.827 |\n| cat | 0.090 | 0.333 | 0.147 |\n| bedroom | 0.009 | 0.333 | 0.026 |\n\n对高频词 the，$\\alpha=0.75$ 时采样概率（0.827）低于按词频的 0.901；对极低频词 bedroom，$\\alpha=0.75$ 时（0.026）约为按词频（0.009）的 3 倍；而对较低频词 cat，增幅较小，仅约 1.5 倍。这说明 $\\alpha=0.75$ 对采样概率起到平滑作用：既不像均匀分布那样完全抹平词频差异，也不像 $\\alpha=1$ 那样让高频词过度主导，从而给低频词更多被选为负样本的机会。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-negative-sampling"
+          ]
+        }
+      },
+      {
+        "id": "textbook-advantages",
+        "moduleId": "strengths-limits",
+        "depth": "core",
+        "kind": "summary",
+        "title": "教材：Word2vec 的优点",
+        "markdown": "教材总结 Word2vec 有三方面优点：\n\n- 有效捕捉语义关系：相对于 FNN、RNN、LSTM 语言模型，Word2vec 生成的词嵌入能更好地捕捉词语之间的语义关系，通过向量线性运算可发现隐藏的语义模式（如“中国 − 北京 + 巴黎 ≈ 法国”）。\n- 训练高效：相对于 RNN 和 LSTM 等复杂结构与长距依赖处理机制，Word2vec 结构简单，仅使用浅层神经网络（通常两层），训练速度快、计算资源需求低，能快速处理大规模语料库，实现和部署也相对容易。\n- 泛化性强：生成的词嵌入可直接用于文本分类、情感分析、机器翻译等各种下游任务。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000136"
+              ],
+              "headingPath": [
+                "优势与局限性"
+              ],
+              "lineStart": 3467,
+              "lineEnd": 3476,
+              "assetRefs": [],
+              "excerptSha256": "37318a3251f303e550e8e6cf73f194565aee1d4fa861c245f5797fc81830ac71"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-limits",
+        "moduleId": "strengths-limits",
+        "depth": "core",
+        "kind": "warning",
+        "title": "教材：Word2vec 的局限性",
+        "markdown": "教材指出两类局限：\n\n- 静态表示：Word2vec 生成的词嵌入是静态的，不会随上下文变化而改变，因此无法区分不同上下文中多义词的不同含义。\n- 无法捕捉全局信息：Word2vec 主要关注词汇的局部上下文，忽略全局共现信息，即整个语料库中词与词之间的共现频率，而这类信息能提供更多语义。例如 king 和 queen 可能在局部上下文中并不直接共现，但在全局中会与 royal、throne 等词频繁共现，从而反映出它们的语义关系。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+              "blockIds": [
+                "block-000137"
+              ],
+              "headingPath": [
+                "■ 局限性"
+              ],
+              "lineStart": 3477,
+              "lineEnd": 3482,
+              "assetRefs": [],
+              "excerptSha256": "ea085b5ec1966a2fe9a0b942f4d946836e43793fa657cb810171e536318994de"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-summary",
+        "moduleId": "strengths-limits",
+        "depth": "support",
+        "kind": "summary",
+        "title": "补充：一句话串起机制与边界",
+        "markdown": "把整节压缩成一条主线：Word2vec 用“语义由上下文决定”这一假设，把预测任务交给浅层网络——CBOW 用上下文平均向量猜中心词，Skip-gram 用中心词猜周围每个词；负采样把昂贵的全词表 softmax 换成“一个正样本 + 少量负样本”的判别，并用 $\\alpha=0.75$ 平滑采样分布。它换来的是简单、快速、可线性迁移的稠密词向量，代价是词向量静态、且只利用局部窗口而忽略全局共现。\n\n自检：如果语料里低频词很多、又希望细粒度语义，更应考虑哪一种架构？如果需要区分一词多义，Word2vec 的哪条局限会直接暴露出来？",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-advantages",
+            "textbook-limits"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "word2vec-check",
+        "type": "formative-check",
+        "anchorBlockId": "model-summary",
+        "moduleId": "strengths-limits",
+        "depth": "core",
+        "outcomeRefs": [
+          "model-cbow",
+          "model-skipgram",
+          "evaluate-limits"
+        ],
+        "learningPurpose": "检查学习者能否依据目标函数和优缺点判断 CBOW 与 Skip-gram 的适用场景，并指出静态表示的局限。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "textbook-cbow",
+            "textbook-skipgram",
+            "textbook-limits"
+          ]
+        },
+        "config": {
+          "attempts": 2
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "给定一段低频词较多的科研语料，请判断更应选择 CBOW 还是 Skip-gram，并分别用两者的预测方向和计算复杂度说明理由；再举一个 Word2vec 因静态表示而失败的例子。"
+        }
+      }
+    ]
+  },
+  "subtitle": "神经语言模型",
+  "clusterId": "chapter-4",
+  "clusterIds": [
+    "chapter-4"
+  ],
+  "role": "trunk",
+  "related": [
+    "point-1-3"
+  ],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000132"
+      ],
+      "headingPath": [
+        "词嵌入：Word2vec"
+      ],
+      "lineStart": 3321,
+      "lineEnd": 3336,
+      "assetRefs": [],
+      "excerptSha256": "8990736e5e4f9069a099e0fd98e02c7b1120d2fe42d960840a8d2e1debe4fb20"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000133"
+      ],
+      "headingPath": [
+        "CBOW 模型"
+      ],
+      "lineStart": 3337,
+      "lineEnd": 3375,
+      "assetRefs": [
+        "parts/part-0002/images/c6937bee98cfb416e2f27e557e1cb34da12dac06df4e133ba3c5af46d8092770.jpg"
+      ],
+      "excerptSha256": "ba71521d551d8af5dc2bcf23358ffd1aca5fb1f738791478d559e54c2d7ff888"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000134"
+      ],
+      "headingPath": [
+        "Skip-gram 模型"
+      ],
+      "lineStart": 3376,
+      "lineEnd": 3416,
+      "assetRefs": [
+        "parts/part-0002/images/a9c47a2e2c59eb413be43289ce134b4c7e78e081741edba7fdc741a3c2eaa35a.jpg"
+      ],
+      "excerptSha256": "d372190b91d71f932d00afebecf2aae9507a83bf3124a53b582e75edc6302fda"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000135"
+      ],
+      "headingPath": [
+        "负采样"
+      ],
+      "lineStart": 3417,
+      "lineEnd": 3466,
+      "assetRefs": [],
+      "excerptSha256": "7de9dbd86c749ce00449927d769644e4a37cb572404c5bd5c02a1b3b37464c8e"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000136"
+      ],
+      "headingPath": [
+        "优势与局限性"
+      ],
+      "lineStart": 3467,
+      "lineEnd": 3476,
+      "assetRefs": [],
+      "excerptSha256": "37318a3251f303e550e8e6cf73f194565aee1d4fa861c245f5797fc81830ac71"
+    },
+    {
+      "materialId": "doc-ea32cdb1ff580bc9305e2bd6",
+      "blockIds": [
+        "block-000137"
+      ],
+      "headingPath": [
+        "■ 局限性"
+      ],
+      "lineStart": 3477,
+      "lineEnd": 3482,
+      "assetRefs": [],
+      "excerptSha256": "ea085b5ec1966a2fe9a0b942f4d946836e43793fa657cb810171e536318994de"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    2791,
+    1179
+  ],
+  "scale": 1.24
+}
