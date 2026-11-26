@@ -216,36 +216,46 @@ export function CourseCatalog({
   }, [loadCourses]);
 
   useEffect(() => {
-    for (const run of Object.values(liveRuns)) {
-      const isOrphanCandidate =
-        !run.published &&
-        (run.status === "paused" || run.status === "error") &&
-        run.course === null;
-      if (
-        !isOrphanCandidate ||
-        checkedOrphanGenerationsRef.current.has(run.conversationId)
-      ) {
-        continue;
-      }
+    const checkMissingConversations = () => {
+      for (const run of Object.values(liveRuns)) {
+        const isOrphanCandidate =
+          !run.published && (run.status === "paused" || run.status === "error");
+        if (
+          !isOrphanCandidate ||
+          checkedOrphanGenerationsRef.current.has(run.conversationId)
+        ) {
+          continue;
+        }
 
-      checkedOrphanGenerationsRef.current.add(run.conversationId);
-      void fetch(`/api/conversations/${encodeURIComponent(run.conversationId)}`, {
-        cache: "no-store",
-      })
-        .then((response) => {
-          if (response.status === 404 || response.status === 410) {
-            removeLiveGeneration(run.conversationId);
-            return;
-          }
-          if (!response.ok) {
-            checkedOrphanGenerationsRef.current.delete(run.conversationId);
-          }
+        checkedOrphanGenerationsRef.current.add(run.conversationId);
+        void fetch(`/api/conversations/${encodeURIComponent(run.conversationId)}`, {
+          cache: "no-store",
         })
-        .catch(() => {
-          // A temporary network failure must not discard a recoverable run.
-          checkedOrphanGenerationsRef.current.delete(run.conversationId);
-        });
-    }
+          .then((response) => {
+            if (response.status === 404 || response.status === 410) {
+              const current = useCourseGenerationStore.getState().liveRuns[run.conversationId];
+              if (current === run) {
+                removeLiveGeneration(run.conversationId);
+              }
+            }
+            if (!response.ok) {
+              checkedOrphanGenerationsRef.current.delete(run.conversationId);
+            }
+          })
+          .catch(() => {
+            checkedOrphanGenerationsRef.current.delete(run.conversationId);
+          });
+      }
+    };
+
+    const recheckAfterFocus = () => {
+      checkedOrphanGenerationsRef.current.clear();
+      checkMissingConversations();
+    };
+
+    checkMissingConversations();
+    window.addEventListener("focus", recheckAfterFocus);
+    return () => window.removeEventListener("focus", recheckAfterFocus);
   }, [liveRuns, removeLiveGeneration]);
 
   const validCourses = courses.filter((course) => !course.invalid);

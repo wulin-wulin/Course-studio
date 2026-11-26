@@ -21,6 +21,35 @@ FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "mineru" / "structure_cases"
 
 
 class MinerUArtifactIntegrationTest(unittest.TestCase):
+    def test_form_feed_preserves_canonical_markdown_line_numbers(self):
+        markdown = "\n".join([
+            "# 教材",
+            "## 1. 基础",
+            "### 1.1 概念",
+            "原文一。\f",
+            "## 2. 应用",
+            "### 2.1 实践",
+            "原文二。",
+        ])
+        candidate = {"chapters": [
+            {"number": "1", "title": "基础", "page_start": 1},
+            {"number": "2", "title": "应用", "page_start": 4},
+        ]}
+        outline, material = build_mineru_markdown_artifacts(
+            markdown, candidate, document_id="doc-form-feed", filename="book.pdf",
+            sha256="a" * 64, parser_name="mineru-vlm", page_count=6, toc_pages=1,
+        )
+
+        self.assertEqual(
+            [[point["number"] for point in chapter["points"]] for chapter in outline["chapters"]],
+            [["1.1"], ["2.1"]],
+        )
+        second_point_ids = set(material["point_sources"][1]["section_ids"])
+        self.assertEqual(
+            [section["line_start"] for section in material["sections"] if section["id"] in second_point_ids],
+            [5, 6],
+        )
+
     def test_chapter_references_and_repeated_headings_preserve_later_content(self):
         markdown = "\n".join([
             "# 教材", "## 第1章 基础", "## 1.1概念", "原文一。",

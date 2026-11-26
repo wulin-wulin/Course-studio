@@ -188,8 +188,8 @@ export function PdfCourseCreationForm({
             {markdownOnly
               ? "上传 MinerU 输出的 full.md 或结构化 Markdown，系统将读取章节、知识点和正文内容。"
               : pdfOnly
-                ? "如需在线 MinerU 解析，请先在 Agent 面板点击“MinerU 设置”；系统会先生成 full.md，再生成章节、知识图谱和知识森林。"
-                : "支持 PDF 与 Markdown；如需在线 MinerU 解析 PDF，请先在 Agent 面板点击“MinerU 设置”。"}
+                ? "PDF 课程需要教材正文。请在「MinerU 设置」选择「在线 MinerU」，再上传并解析。"
+                : "支持 PDF 和结构化 Markdown。上传 PDF 时请在「MinerU 设置」启用在线解析。"}
           </div>
         </div>
       </div>

@@ -77,7 +77,9 @@ def _find_chapter_sections(
     candidate: dict[str, Any],
     sections: list[dict[str, Any]],
 ) -> list[tuple[dict[str, Any], Any, int]]:
-    lines = markdown.splitlines()
+    # Match the material index's newline rules when looking up source lines.
+    # PDF exports can contain form feeds that splitlines() counts as newlines.
+    lines = markdown.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     headings = _headings(lines)
     section_by_line = {int(section["line_start"]): section for section in sections}
     # Once the Markdown reaches an appendix/index, repeated ``第 N 章``

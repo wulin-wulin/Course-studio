@@ -14,6 +14,7 @@ before(async () => {
         'export * from "./src/features/reviews/types.ts";',
         'export * from "./src/features/reviews/resumeDelivery.ts";',
         'export * from "./src/features/courseCreation/setup.ts";',
+        'export { parseTextbookDocument } from "./src/features/courseCreation/api.ts";',
         'export { buildCourseDirectory, buildCourseReadingOrder, buildSceneInputs, normalizeForestIndex } from "./src/course/forest/forestAdapter.ts";',
         'export * from "./src/utils/latestRequest.ts";',
         'export { isPersistableLiveGenerationConversationId, normalizePersistedRun, shouldCompleteCourseCreationAfterAgentDone, shouldPauseGenerationAfterAgentDone, shouldRestoreCourseCreationWorkflow, useCourseGenerationStore } from "./src/course/generation/generationStore.ts";',
@@ -567,6 +568,27 @@ test("textbook course creation preserves identity and requires grounded content"
   assert.match(request.message, /estimatedMinutes 需要计入正文、公式表格、互动和练习的总学习时间/);
   assert.doesNotMatch(request.message, /不要求逐段还原教材正文/);
   assert.match(request.message, /不得重新聚类或改变已确认的章节归属/);
+});
+
+test("textbook course parsing rejects outline-only PDF results and permits a retry", async (context) => {
+  const parserResults = ["local-pdftotext", "mineru-vlm", "markdown-import", undefined];
+  const fetch = context.mock.method(globalThis, "fetch", async () => Response.json({
+    document: { id: "doc-1", filename: "textbook.pdf", parser: parserResults.shift(), status: "ready" },
+  }));
+
+  await assert.rejects(
+    contracts.parseTextbookDocument("doc-1"),
+    /本地解析仅提取了 PDF 目录.*在线 MinerU.*重试/,
+  );
+  const reparsed = await contracts.parseTextbookDocument("doc-1");
+  assert.equal(reparsed.id, "doc-1");
+  assert.equal(reparsed.parser, "mineru-vlm");
+  assert.deepEqual(fetch.mock.calls.slice(0, 2).map((call) => call.arguments[0]), [
+    "/api/documents/doc-1/parse",
+    "/api/documents/doc-1/parse",
+  ]);
+  assert.equal((await contracts.parseTextbookDocument("doc-1")).parser, "markdown-import");
+  assert.equal((await contracts.parseTextbookDocument("doc-1")).parser, undefined);
 });
 
 test("textbook upload accepts compatible PDF and Markdown file descriptors", () => {

@@ -98,7 +98,7 @@ export function CurriculumCourseCreationForm({
       <div className="space-y-3 p-3.5">
         <SourceUploadCard<TextbookDocumentMetadata>
           title="1. 教材文件"
-          description="支持 PDF 或结构化 Markdown，解析章节、知识点与正文证据。"
+          description="支持 PDF 或结构化 Markdown。上传 PDF 教材时请在「MinerU 设置」启用在线解析。"
           chooseLabel="选择教材"
           parsingLabel="正在解析教材结构与正文"
           accept={TEXTBOOK_FILE_ACCEPT}

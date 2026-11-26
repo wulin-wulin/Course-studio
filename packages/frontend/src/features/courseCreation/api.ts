@@ -11,6 +11,7 @@ export type TextbookDocumentMetadata = {
   sizeBytes?: number;
   sha256?: string;
   status?: string;
+  parser?: string;
   outlineSummary?: DocumentOutlineSummary;
 };
 
@@ -89,10 +90,16 @@ export async function parseTextbookDocument(
   if (!response.ok) {
     throw makeApiError(response.status, payload, "教材解析失败");
   }
-  return parseDocumentMetadata(payload, {
+  const document = parseDocumentMetadata(payload, {
     fallbackId: documentId,
     fallbackFilename,
   });
+  if (document.parser === "local-pdftotext") {
+    throw new DocumentApiError(
+      "本地解析仅提取了 PDF 目录。请在「MinerU 设置」选择「在线 MinerU」，保存后点击「重试」重新解析。",
+    );
+  }
+  return document;
 }
 
 export async function fetchTextbookOutline(
@@ -184,6 +191,7 @@ function parseDocumentMetadata(
     ...optionalNumber("sizeBytes", candidate.size_bytes ?? candidate.sizeBytes),
     ...optionalString("sha256", candidate.sha256),
     ...optionalString("status", candidate.status),
+    ...optionalString("parser", candidate.parser),
     ...(outlineSummary ? { outlineSummary } : {}),
   };
 }

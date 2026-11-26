@@ -43,6 +43,36 @@ class StructureCandidateTest(unittest.TestCase):
         self.assertEqual([c["page_start"] for c in candidate["chapters"]], [2, 5])
         validate_structure_candidate(candidate, content, markdown, page_count=6)
 
+    def test_plain_chinese_toc_matches_numbered_body_titles(self):
+        toc = (
+            "1 图论基础 …… 1\n1.1 顶点和边 …… 2\n2 图搜索 12\n"
+            "3 编号清单 22\n4 另一个标题 25"
+        )
+        content = [
+            {"type": "text", "page_idx": 0, "text": "目录"},
+            {"type": "text", "page_idx": 0, "text": toc},
+            {"type": "text", "page_idx": 1, "text": "1. 图论基础", "text_level": 2},
+            {"type": "text", "page_idx": 2, "text": "1.1 顶点和边", "text_level": 2},
+            {"type": "text", "page_idx": 3, "text": "3. 编号清单"},
+            {"type": "text", "page_idx": 4, "text": "4. 不同标题", "text_level": 2},
+            {"type": "text", "page_idx": 12, "text": "2. 图搜索", "text_level": 2},
+        ]
+        markdown = "# 教材\n## 图论基础\n## 1.1 顶点和边\n## 图搜索\n"
+
+        candidate = build_mineru_structure_candidate(content, markdown, page_count=14)
+        chapters = candidate["chapters"]
+
+        self.assertEqual([c["number"] for c in chapters], ["1", "2"])
+        self.assertEqual([c["title"] for c in chapters], ["图论基础", "图搜索"])
+        self.assertEqual([c["printed_page"] for c in chapters], [1, 12])
+        self.assertEqual([c["page_start"] for c in chapters], [2, 13])
+        self.assertEqual(
+            [(ref["kind"], ref["page_idx"], ref["text"]) for ref in chapters[1]["source_refs"]],
+            [("toc", 0, toc), ("body", 12, "2. 图搜索")],
+        )
+        self.assertFalse(candidate["diagnostics"]["needs_review"])
+        validate_structure_candidate(candidate, content, markdown, page_count=14)
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.content = json.loads(CONTENT_LIST_PATH.read_text(encoding="utf-8"))

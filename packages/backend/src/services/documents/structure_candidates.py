@@ -31,6 +31,10 @@ _CHAPTER_RE = re.compile(
     r"(?<![\w.])(?:第\s*)?(?P<number>\d{1,3}|[〇零一二三四五六七八九十百千万]+)"
     r"(?:\s*章|\.(?=[ \t]+\D))"
 )
+_NUMERIC_TOC_ROW_RE = re.compile(
+    r"^(?P<number>[1-9]\d{0,2})\.?\s+(?P<title>.+?)"
+    r"(?:\s*[.·…]{2,}\s*|\s+)(?P<page>\d{1,4})$"
+)
 _AUXILIARY_RE = re.compile(
     r"(?P<title>附\s*录\s*[A-Za-zＡ-Ｚａ-ｚ0-9０-９]*[^\n]*|"
     r"习\s*题\s*(?:和)?\s*自\s*测\s*题\s*答\s*案[^\n]*|"
@@ -254,6 +258,11 @@ def _looks_like_chapter_heading(line: str, match: re.Match[str], title: str) -> 
     return not any(char in title for char in "，,。；;：:！!？?（）()[]【】")
 
 
+def _is_title_block(block: dict[str, Any]) -> bool:
+    level = block["text_level"]
+    return type(level) is int and level in (1, 2)
+
+
 def _initial_toc_end(
     blocks: list[dict[str, Any]], toc_start: int | None
 ) -> int | None:
@@ -281,14 +290,11 @@ def _initial_toc_end(
         if page <= toc_start:
             continue
         for block in page_blocks:
-            level = block.get("text_level")
-            if not (
-                isinstance(level, int)
-                and not isinstance(level, bool)
-                and level <= 2
-            ):
+            if not _is_title_block(block):
                 continue
             for line in block["normalized"].splitlines():
+                if _NUMERIC_TOC_ROW_RE.fullmatch(line):
+                    continue
                 matches = list(_CHAPTER_RE.finditer(line))
                 if len(matches) != 1:
                     continue
@@ -414,6 +420,55 @@ def _infer_toc_bounds_without_label(
     return toc_start, toc_end
 
 
+def _numeric_body_titles(
+    blocks: list[dict[str, Any]], toc_end: int
+) -> dict[int, tuple[str, str]]:
+    """Find numbered title blocks that can corroborate rows in a labeled TOC."""
+    titles: dict[int, tuple[str, str]] = {}
+    for block in blocks:
+        if (
+            block["page_idx"] <= toc_end
+            or block["type"] != "text"
+            or not _is_title_block(block)
+        ):
+            continue
+        line = block["normalized"]
+        if "\n" in line or not (match := _CHAPTER_RE.match(line)):
+            continue
+        title, printed_page = _clean_title(line[match.end():])
+        number = _number_value(match.group("number"))
+        if (
+            number is not None
+            and printed_page is None
+            and _looks_like_chapter_heading(line, match, title)
+        ):
+            titles[block["index"]] = (str(number), _compact_text(title))
+    return titles
+
+
+def _chapter_occurrence(
+    block: dict[str, Any],
+    number: str,
+    title: str,
+    kind: str,
+    is_heading: bool,
+    printed_page: int | None,
+) -> dict[str, Any]:
+    return {
+        "number": number,
+        "title": title,
+        "page_idx": block["page_idx"],
+        "kind": kind,
+        "is_heading": is_heading,
+        "printed_page": printed_page,
+        "source_ref": {
+            "page_idx": block["page_idx"],
+            "text": block["text"],
+            "kind": kind,
+        },
+    }
+
+
 def _chapter_occurrences(
     blocks: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], int | None, int | None]:
@@ -438,7 +493,17 @@ def _chapter_occurrences(
     else:
         toc_end = _initial_toc_end(blocks, toc_start)
 
+    # A plain numbered TOC row can resemble a list. Require the same number
+    # and title in a body heading before using it as chapter evidence.
+    body_titles_by_block = (
+        _numeric_body_titles(blocks, toc_end)
+        if toc_pages and toc_end is not None
+        else {}
+    )
+    body_titles = set(body_titles_by_block.values())
+    numeric_toc_titles: set[tuple[str, str]] = set()
     occurrences: list[dict[str, Any]] = []
+    pending_decimal_headings: list[dict[str, Any]] = []
     for block in blocks:
         text = block["normalized"]
         if not text:
@@ -457,15 +522,17 @@ def _chapter_occurrences(
             is_toc = False
             kind = "header" if block["type"] == "header" else "body"
         for line, source_marker_count in _split_candidate_lines_with_context(text):
+            if kind == "toc" and (toc_row := _NUMERIC_TOC_ROW_RE.fullmatch(line)):
+                number, title, page = toc_row.group("number", "title", "page")
+                key = (number, _compact_text(title))
+                if key in body_titles:
+                    numeric_toc_titles.add(key)
+                    occurrences.append(
+                        _chapter_occurrence(block, number, title, kind, False, int(page))
+                    )
+                    continue
             matches = list(_CHAPTER_RE.finditer(line))
             for match_index, match in enumerate(matches):
-                # A bare numbered list is not chapter evidence. Decimal
-                # chapter markers need a TOC row or a detected title block.
-                if "章" not in match.group(0) and (
-                    not decimal_chapters or match.start() != 0
-                    or (kind != "toc" and block["text_level"] not in (1, 2))
-                ):
-                    continue
                 number = _number_value(match.group("number"))
                 if number is None:
                     continue
@@ -491,21 +558,20 @@ def _chapter_occurrences(
                         line, match, title
                     )
                 )
-                occurrences.append(
-                    {
-                        "number": str(number),
-                        "title": title,
-                        "page_idx": block["page_idx"],
-                        "kind": kind,
-                        "is_heading": is_heading,
-                        "printed_page": printed_page,
-                        "source_ref": {
-                            "page_idx": block["page_idx"],
-                            "text": block["text"],
-                            "kind": kind,
-                        },
-                    }
+                occurrence = _chapter_occurrence(
+                    block, str(number), title, kind, is_heading, printed_page
                 )
+                if "章" in match.group(0):
+                    occurrences.append(occurrence)
+                elif match.start() == 0:
+                    if decimal_chapters and (kind == "toc" or _is_title_block(block)):
+                        occurrences.append(occurrence)
+                    elif block["index"] in body_titles_by_block:
+                        pending_decimal_headings.append(occurrence)
+    occurrences.extend(
+        heading for heading in pending_decimal_headings
+        if (heading["number"], _compact_text(heading["title"])) in numeric_toc_titles
+    )
     return occurrences, toc_start, toc_end
 
 
@@ -755,9 +821,13 @@ def build_mineru_structure_candidate(
         end_idx = min(next_starts) - 1 if next_starts else page_count - 1
 
         refs: list[dict[str, Any]] = []
-        selected = toc_items[:1] + [
-            item for item in body_items if item.get("title")
-        ][:2]
+        body_evidence = sorted(
+            (item for item in body_items if item["title"] and item["page_idx"] >= start_idx),
+            key=lambda item: (
+                item["kind"] != "body" or not item["is_heading"], item["page_idx"]
+            ),
+        )
+        selected = toc_items[:1] + body_evidence[:2]
         for item in selected:
             ref = item["source_ref"]
             if ref not in refs:

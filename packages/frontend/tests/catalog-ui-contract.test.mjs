@@ -37,6 +37,23 @@ test("agent panel exposes the curriculum-guided creation mode", async () => {
   assert.match(source, /教材 \+ 大纲/);
 });
 
+test("catalog reconciles paused drafts that already have course metadata", async () => {
+  const source = await readFile(
+    path.join(frontendRoot, "src/components/course/CourseCatalog.tsx"),
+    "utf8",
+  );
+  const candidate = source.match(/const isOrphanCandidate\s*=([^;]+);/);
+
+  assert.ok(candidate);
+  assert.match(candidate[1], /!run\.published && \(run\.status === "paused" \|\| run\.status === "error"\)/);
+  assert.doesNotMatch(candidate[1], /run\.course/);
+  assert.match(
+    source,
+    /if \(response\.status === 404 \|\| response\.status === 410\)[\s\S]*?if \(current === run\) \{\s*removeLiveGeneration\(run\.conversationId\)/,
+  );
+  assert.match(source, /window\.addEventListener\("focus", recheckAfterFocus\)/);
+});
+
 test("the case diagram is a non-interactive canvas layer beneath graph edges and nodes", async () => {
   const [graphSource, pageSource, cssSource] = await Promise.all([
     readFile(path.join(frontendRoot, "src/components/course/CourseGroupGraph.tsx"), "utf8"),

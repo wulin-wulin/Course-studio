@@ -214,7 +214,7 @@ export function MineruSettingsDialog({
               <option value="auto">自动选择（有 Token 时使用 MinerU）</option>
             </select>
             <span className="mt-1 block text-xs leading-relaxed text-text-secondary">
-              建议使用“在线 MinerU”获得教材结构和版面识别；没有 Token 时可暂时使用本地解析。
+              本地解析只提取 PDF 目录。创建课程需要正文，可选择「在线 MinerU」或上传结构化 Markdown。
             </span>
           </label>
 
