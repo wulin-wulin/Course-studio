@@ -8,6 +8,7 @@ export type ForestPoint = {
   difficulty?: string;
   importance?: number;
   keyTerms?: string[];
+  videoClipCount?: number;
   pos: [number, number];
   scale?: number;
 };
@@ -206,9 +207,19 @@ export type CourseMeta = {
   placeholder?: boolean;
 };
 
+export type CourseVideoClip = {
+  id: string;
+  title: string;
+  sourceTitle: string;
+  videoId: string;
+  startMs: number;
+  endMs: number;
+};
+
 export type CoursePointDetail = ForestPoint & {
   /** Selects the learner-facing question layout without reclassifying every practice point. */
   presentationType?: "question";
+  videoClips?: CourseVideoClip[];
   subtitle?: string;
   kind?: string;
   role?: string;

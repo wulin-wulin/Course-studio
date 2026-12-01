@@ -316,6 +316,44 @@ MinerU 的识别结果；无目录、模糊扫描件、特殊目录格式不在�
 MinerU 再进入课程创建；不要把不完整的纲要直接当成正式
 课程结构。
 
+## 知识点视频 Demo
+
+启动前后端后，进入 **《智能体（Agent）开发》→ 知识图谱 → 视频讲解**，从列表选择知识点。
+阅读页可以播放片段并查看它在原视频里的时间范围。演示短片和清单随仓库提供，
+本地展示可设置 `OPENCODE_ENABLED=false`。
+
+清单位于 `course-data/videos/<course-id>/manifest.json`，包含原视频 ID、文件名、时长和
+SHA-256，以及每个知识点的片段记录。`startMs` 和 `endMs` 是从对应原视频播放零点
+计算的整数毫秒。上线时，调用方可把 `videoId` 对应到同一版本视频的云端 URL，
+按该区间切片并嵌入 `pointId` 对应的知识点。
+
+### 从原视频重新生成
+
+准备 Python 3.11+，并让 `ffmpeg` 和 `ffprobe` 在 PATH 中可用。也可以在子命令之前
+通过 `--ffmpeg` 和 `--ffprobe` 传入可执行文件路径。在仓库根目录建立独立的分析环境。
+
+```powershell
+python -m venv .venv-video-demo
+$videoPython = ".\.venv-video-demo\Scripts\python.exe"
+& $videoPython -m pip install -r scripts/requirements-video-demo.txt
+$courseId = "textbook-5f72cad3a189b1a849aef7a8"
+$video = Get-ChildItem -LiteralPath "E:\video" -Filter "第2节*.mp4" | Select-Object -First 1
+$env:PADDLE_PDX_MODEL_SOURCE = "bos"
+& $videoPython scripts/course_video_demo.py --course-id $courseId analyze --video-id lesson-2 --video-file $video.FullName --start-ms 490000 --end-ms 960000 --ocr-every 8
+```
+
+分析在 CPU 上使用 Whisper `small` 转写，并对抽帧使用 PP-OCRv5 mobile。首次运行下载模型
+权重，后续复用本地缓存。`.tools/video-demo/analysis/` 中的 `candidates.json` 提供
+候选区间、字幕和画面证据，可以据此复核切点。省略范围参数时分析整条视频。
+
+确认要绑定的知识点和起止时间后，将记录填入与已发布清单相同格式的 JSON。`publish`
+根据清单生成 MP4，并校验知识点、来源版本和片段时长。以下命令重建仓库中的演示片段。
+
+```powershell
+$plan = "course-data/videos/$courseId/manifest.json"
+& $videoPython scripts/course_video_demo.py --course-id $courseId publish --plan $plan --video-dir "E:\video"
+```
+
 ## 本地运行
 
 在三个终端中分别启动后端、前端与 OpenCode：

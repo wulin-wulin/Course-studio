@@ -5,6 +5,7 @@ import {
   BookOpen,
   ListOrdered,
   Loader2,
+  PlayCircle,
   RotateCcw,
   Search,
 } from "lucide-react";
@@ -257,6 +258,8 @@ export function CourseForestViewport({
     [index, onOpenPoint]
   );
 
+  const videoPoints = index?.points.filter((point) => (point.videoClipCount ?? 0) > 0) ?? [];
+
   return (
     <section className="course-forest" aria-label={`${course.title}${isQuestionBank ? "问题图谱" : "知识森林"}`}>
       <div className="course-forest__toolbar">
@@ -303,6 +306,23 @@ export function CourseForestViewport({
             </div>
           )}
         </div>
+
+        {videoPoints.length > 0 && (
+          <details className="course-forest__video-picker">
+            <summary className="course-forest__sequence-toggle" aria-label="视频讲解" title="视频讲解">
+              <PlayCircle aria-hidden="true" size={16} />
+              <span>视频讲解</span>
+            </summary>
+            <div className="course-forest__search-results course-forest__video-options">
+              {videoPoints.map((point) => (
+                <button key={point.id} type="button" onClick={() => openPoint(point.id)}>
+                  <strong>{point.title}</strong>
+                  <small>{clusterById.get(point.clusterId)}</small>
+                </button>
+              ))}
+            </div>
+          </details>
+        )}
 
         <select
           className="course-forest__cluster-select"

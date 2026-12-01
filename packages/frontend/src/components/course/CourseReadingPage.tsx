@@ -51,6 +51,7 @@ import {
   textbookSourceTechnicalDetails,
 } from "@/course/forest/textbookContent";
 import { MarkdownContent } from "../chat/MarkdownContent";
+import { COURSE_VIDEO_SECTION, CourseVideoClips } from "./CourseVideoClips";
 import { QuantizationLab, type QuantizationLabPreset } from "./QuantizationLab";
 import "./courseReading.css";
 
@@ -836,13 +837,14 @@ function TextbookReadingArticle({
     () => placeLearningAssets(visibleLearningAssets, content.blocks),
     [content.blocks, visibleLearningAssets],
   );
-  const sections = useMemo<ArticleSection[]>(
-    () => visibleModules.map((module, moduleIndex) => ({
+  const hasVideoClips = Boolean(point.videoClips?.length);
+  const sections = useMemo<ArticleSection[]>(() => [
+    ...(hasVideoClips ? [COURSE_VIDEO_SECTION] : []),
+    ...visibleModules.map((module, moduleIndex) => ({
       id: textbookModuleDomId(module, moduleIndex),
       label: module.title,
     })),
-    [visibleModules],
-  );
+  ], [hasVideoClips, visibleModules]);
   const [activeSectionId, setActiveSectionId] = useState(sections[0]?.id ?? "");
   const articleTocRef = useRef<HTMLDivElement>(null);
 
@@ -1019,6 +1021,8 @@ function TextbookReadingArticle({
           </div>
         </nav>
       )}
+
+      <CourseVideoClips key={point.id} courseId={course.id} clips={point.videoClips} />
 
       <div className="course-reader__content-modules">
         {visibleModules.map((module, moduleIndex) => {
@@ -1513,6 +1517,8 @@ function QuestionReadingArticle({
         </nav>
       )}
 
+      <CourseVideoClips key={point.id} courseId={course.id} clips={point.videoClips} />
+
       {presentation.promptMarkdown && (
         <section
           id="section-question-prompt"
@@ -1645,7 +1651,9 @@ function LegacyReadingArticle({
     hasVisualGuide ? "图示说明" : null,
     animationAvailability === "available" ? "交互演示" : null,
   ].filter((tag): tag is string => Boolean(tag));
+  const hasVideoClips = Boolean(point.videoClips?.length);
   const sections = useMemo<ArticleSection[]>(() => [
+    hasVideoClips ? COURSE_VIDEO_SECTION : null,
     hasDistinctCoreIdea ? { id: "section-core-idea", label: "核心思想" } : null,
     hasDeclaredAnimation && animationAvailability !== "unavailable"
       ? { id: "section-animation", label: "交互演示" }
@@ -1665,6 +1673,7 @@ function LegacyReadingArticle({
     cons.length,
     hasDeclaredAnimation,
     hasDistinctCoreIdea,
+    hasVideoClips,
     hasVisualGuide,
     point.applications?.length,
     point.comparisons?.length,
@@ -1778,6 +1787,8 @@ function LegacyReadingArticle({
           </div>
         </nav>
       )}
+
+      <CourseVideoClips key={point.id} courseId={course.id} clips={point.videoClips} />
 
       {hasDistinctCoreIdea && point.coreIdea && (
         <section id="section-core-idea" className="course-reader__lead course-reader__anchored-section">

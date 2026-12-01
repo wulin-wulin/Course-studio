@@ -13,7 +13,7 @@ import secrets
 from typing import Any, Callable, TypeVar
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 
 from ..models.course import (
     CourseCatalogAssignmentRequest,
@@ -33,6 +33,7 @@ from ..services.courses import (
     CourseNotFoundError,
     get_course_store,
 )
+from ..services.courses.videos import point_video_clips, video_clip_counts, video_clip_path
 
 
 router = APIRouter()
@@ -186,7 +187,22 @@ async def delete_course(course_id: str):
 
 @router.get("/{course_id}/index")
 async def get_index(course_id: str):
-    return await _run(get_course_store().read_index, course_id)
+    store = get_course_store()
+    index = await _run(store.read_index, course_id)
+    counts = await _run(video_clip_counts, store.root, course_id)
+    if counts:
+        for point in index["points"]:
+            if count := counts[point["id"]]:
+                point["videoClipCount"] = count
+    return index
+
+
+@router.get("/{course_id}/videos/{clip_id}")
+async def get_video_clip(course_id: str, clip_id: str):
+    store = get_course_store()
+    await _run(store.read_course, course_id)
+    path = await _run(video_clip_path, store.root, course_id, clip_id)
+    return FileResponse(path, media_type="video/mp4")
 
 
 @router.get("/{course_id}/animations/manifest")
@@ -279,7 +295,12 @@ async def delete_cluster(course_id: str, cluster_id: str):
 
 @router.get("/{course_id}/points/{point_id}")
 async def get_point(course_id: str, point_id: str):
-    return await _run(get_course_store().read_point, course_id, point_id)
+    store = get_course_store()
+    point = await _run(store.read_point, course_id, point_id)
+    clips = await _run(point_video_clips, store.root, course_id, point_id)
+    if clips:
+        point["videoClips"] = clips
+    return point
 
 
 @router.post("/{course_id}/points", status_code=status.HTTP_201_CREATED)
