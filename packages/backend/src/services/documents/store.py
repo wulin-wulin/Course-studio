@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import UTC, datetime
+from functools import partial
 import hashlib
 import json
 import os
@@ -20,6 +21,13 @@ from ...config import settings
 DOCUMENT_SCHEMA = "document-import/1.0"
 OUTLINE_SCHEMA = "textbook-outline/1.0"
 LOCAL_PARSER_NAME = "local-pdftotext"
+PPTX_PARSER_NAME = "pptx-import"
+PPTX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+_SOURCE_NAMES = {
+    "application/pdf": ("source.pdf", "PDF"),
+    "text/markdown": ("source.md", "Markdown"),
+    PPTX_MEDIA_TYPE: ("source.pptx", "PPTX"),
+}
 
 _DOCUMENT_ID_RE = re.compile(r"^doc-[0-9a-f]{24}(?:-[0-9a-f]{8})?$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -57,6 +65,7 @@ _PERMITTED_MARKDOWN_MEDIA_TYPES = frozenset(
         "binary/octet-stream",
     }
 )
+_PERMITTED_PPTX_MEDIA_TYPES = frozenset({PPTX_MEDIA_TYPE, "application/octet-stream", "binary/octet-stream"})
 
 
 class DocumentError(RuntimeError):
@@ -313,7 +322,7 @@ class DocumentStore:
                 pass
 
     def _source_path(self, directory: Path, metadata: dict[str, Any]) -> Path:
-        filename = "source.md" if metadata.get("content_type") == "text/markdown" else "source.pdf"
+        filename, _ = _SOURCE_NAMES[metadata["content_type"]]
         return self._within_root(directory / filename)
 
     # ------------------------------------------------------------------
@@ -327,18 +336,42 @@ class DocumentStore:
         filename: str | None,
         content_type: str | None,
     ) -> dict[str, Any]:
+        return self._create_binary_upload(
+            stream, filename=filename, content_type=content_type, source_type="application/pdf",
+        )
+
+    def create_pptx_upload(
+        self,
+        stream: BinaryIO,
+        *,
+        filename: str | None,
+        content_type: str | None,
+    ) -> dict[str, Any]:
+        if Path(_safe_filename(filename)).suffix.lower() != ".pptx":
+            raise DocumentUnsupportedMediaTypeError("请上传 .pptx 格式的 PowerPoint 演示文稿")
+        return self._create_binary_upload(
+            stream, filename=filename, content_type=content_type, source_type=PPTX_MEDIA_TYPE,
+        )
+
+    def _create_binary_upload(
+        self,
+        stream: BinaryIO,
+        *,
+        filename: str | None,
+        content_type: str | None,
+        source_type: str,
+    ) -> dict[str, Any]:
         media_type = str(content_type or "").split(";", 1)[0].strip().lower()
-        # Content-Type is only a hint: empty and generic binary declarations
-        # are accepted because clients/proxies frequently omit or rewrite the
-        # PDF MIME type.  The %PDF- signature check below remains mandatory.
-        if media_type and media_type not in _PERMITTED_UPLOAD_MEDIA_TYPES:
+        source_name, label = _SOURCE_NAMES[source_type]
+        permitted = _PERMITTED_PPTX_MEDIA_TYPES if source_type == PPTX_MEDIA_TYPE else _PERMITTED_UPLOAD_MEDIA_TYPES
+        if media_type and media_type not in permitted:
             raise DocumentUnsupportedMediaTypeError(
-                "上传声明的媒体类型不受支持；请上传 PDF 文件"
+                f"上传声明的媒体类型不受支持；请上传 {label} 文件"
             )
 
         safe_filename = _safe_filename(filename)
         temporary_dir = self._within_root(self.root / f".upload-{uuid.uuid4().hex}")
-        source_path = temporary_dir / "source.pdf"
+        source_path = temporary_dir / source_name
         digest = hashlib.sha256()
         size = 0
         signature = bytearray()
@@ -355,7 +388,7 @@ class DocumentStore:
                     size += len(chunk)
                     if size > self.max_upload_bytes:
                         raise DocumentTooLargeError(
-                            f"PDF 超过大小限制（最大 {self.max_upload_bytes} 字节）"
+                            f"{label} 超过大小限制（最大 {self.max_upload_bytes} 字节）"
                         )
                     if len(signature) < 5:
                         signature.extend(chunk[: 5 - len(signature)])
@@ -365,8 +398,12 @@ class DocumentStore:
                 os.fsync(destination.fileno())
 
             if size == 0:
-                raise DocumentUnsupportedMediaTypeError("PDF 文件不能为空")
-            if bytes(signature) != b"%PDF-":
+                raise DocumentUnsupportedMediaTypeError(f"{label} 文件不能为空")
+            if source_type == PPTX_MEDIA_TYPE:
+                from .pptx_parser import validate_pptx_upload
+
+                validate_pptx_upload(source_path)
+            elif bytes(signature) != b"%PDF-":
                 raise DocumentUnsupportedMediaTypeError("文件内容不是有效的 PDF")
 
             sha256 = digest.hexdigest()
@@ -376,7 +413,7 @@ class DocumentStore:
                 "schema_version": DOCUMENT_SCHEMA,
                 "id": base_id,
                 "filename": safe_filename,
-                "content_type": "application/pdf",
+                "content_type": source_type,
                 "size_bytes": size,
                 "sha256": sha256,
                 "status": "uploaded",
@@ -394,7 +431,7 @@ class DocumentStore:
                 if destination_dir.exists():
                     existing = self._matching_existing(destination_dir, sha256)
                     if existing is not None:
-                        if existing.get("content_type") != "application/pdf":
+                        if existing.get("content_type") != source_type:
                             raise DocumentConflictError("相同摘要已被另一种文档格式占用")
                         return existing
                     while True:
@@ -407,12 +444,12 @@ class DocumentStore:
                 try:
                     os.replace(temporary_dir, destination_dir)
                 except OSError as exc:
-                    raise DocumentStorageError("无法保存上传的 PDF") from exc
+                    raise DocumentStorageError(f"无法保存上传的 {label}") from exc
                 return deepcopy(metadata)
         except DocumentError:
             raise
         except OSError as exc:
-            raise DocumentStorageError("无法接收上传的 PDF") from exc
+            raise DocumentStorageError(f"无法接收上传的 {label}") from exc
         finally:
             if temporary_dir.exists():
                 shutil.rmtree(temporary_dir, ignore_errors=True)
@@ -550,6 +587,79 @@ class DocumentStore:
             metadata = self._read_json(directory / "metadata.json")
             self._validate_metadata(metadata, expected_id=document_id)
             return deepcopy(metadata)
+
+    def parse_pptx(
+        self, document_id: str, chapters: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        from .pptx_parser import parse_pptx_document
+
+        if chapters is not None:
+            document_id = self._pptx_revision(document_id, chapters)
+        with self._lock:
+            directory = self._document_dir(document_id)
+            metadata = self.get(document_id)
+            if metadata["content_type"] != PPTX_MEDIA_TYPE:
+                raise DocumentValidationError("仅 PPTX 文档支持幻灯片结构编辑")
+            revision_path = self._within_root(directory / "pptx-structure.json")
+            saved = self._read_json(revision_path)["chapters"] if revision_path.exists() else None
+        return self.parse(
+            document_id, parser=partial(parse_pptx_document, chapters=saved), parser_name=PPTX_PARSER_NAME,
+        )
+
+    def _pptx_revision(self, document_id: str, chapters: list[dict[str, Any]]) -> str:
+        structure = {"chapters": chapters}
+        structure_sha = hashlib.sha256(_json_bytes(structure)).hexdigest()
+        with self._lock:
+            source_dir = self._document_dir(document_id)
+            metadata = self.get(document_id)
+            if metadata["content_type"] != PPTX_MEDIA_TYPE:
+                raise DocumentValidationError("仅 PPTX 文档支持幻灯片结构编辑")
+            source = self._source_path(source_dir, metadata)
+            self._verify_source_integrity(source, metadata)
+            revision_id = f"doc-{metadata['sha256'][:24]}-{structure_sha[:8]}"
+            destination = self._document_dir(revision_id, required=False)
+            if destination.exists():
+                existing = self.get(revision_id)
+                if existing["sha256"] != metadata["sha256"] or self._read_json(destination / "pptx-structure.json") != structure:
+                    raise DocumentConflictError("PPTX 结构版本发生冲突，请重新选择课件")
+                return revision_id
+            temporary = self._within_root(self.root / f".upload-{uuid.uuid4().hex}")
+            timestamp = _now()
+            try:
+                temporary.mkdir()
+                try:
+                    os.link(source, temporary / source.name)
+                except OSError:
+                    shutil.copyfile(source, temporary / source.name)
+                self._write_json_atomic(temporary / "pptx-structure.json", structure)
+                self._write_json_atomic(temporary / "metadata.json", {
+                    **metadata,
+                    "id": revision_id,
+                    "status": "uploaded",
+                    "parser": None,
+                    "page_count": None,
+                    "error": None,
+                    "outline_summary": None,
+                    "created_at": timestamp,
+                    "updated_at": timestamp,
+                })
+                os.replace(temporary, destination)
+            except OSError as exc:
+                raise DocumentStorageError("无法保存 PPTX 结构版本") from exc
+            finally:
+                if temporary.exists():
+                    shutil.rmtree(temporary, ignore_errors=True)
+            return revision_id
+
+    def get_pptx_preview(self, document_id: str) -> dict[str, Any]:
+        with self._lock:
+            directory = self._document_dir(document_id)
+            metadata = self.get(document_id)
+            if metadata["content_type"] != PPTX_MEDIA_TYPE:
+                raise DocumentNotFoundError("该文档没有 PPTX 解析预览")
+            if metadata["status"] != "ready":
+                raise DocumentNotReadyError("PPTX 结构尚未解析完成")
+            return self._read_json(directory / "pptx-preview.json")
 
     def _validate_mineru_structure_cache(
         self,
@@ -743,6 +853,11 @@ class DocumentStore:
                     outline = self._read_json(directory / "outline.json")
                     self._validate_outline(outline, metadata)
                     self._validate_mineru_structure_cache(directory, outline, metadata)
+                    if metadata["content_type"] == PPTX_MEDIA_TYPE:
+                        preview = self._read_json(directory / "pptx-preview.json")
+                        if preview.get("slide_count") != metadata["page_count"]:
+                            raise DocumentValidationError("PPTX 预览与解析版本不一致")
+                        self.get_markdown(document_id)
                     if str(outline.get("source", {}).get("parser", "")).startswith("mineru-"):
                         # Older MinerU parses could leave a valid outline and
                         # valid material whose point ID sets came from
@@ -1028,6 +1143,12 @@ class DocumentStore:
                 self._validate_material(material, metadata)
                 if markdown is None:
                     raise DocumentValidationError("教材材料缺少 Markdown 正文")
+            pptx_preview = parsed.get("pptx_preview") if metadata["content_type"] == PPTX_MEDIA_TYPE else None
+            if metadata["content_type"] == PPTX_MEDIA_TYPE and (
+                material is None or not isinstance(pptx_preview, dict)
+                or pptx_preview.get("slide_count") != outline["source"]["page_count"]
+            ):
+                raise DocumentValidationError("PPTX 解析没有返回完整正文与预览")
             point_count = sum(len(chapter["points"]) for chapter in outline["chapters"])
             ready_metadata = {
                 **metadata,
@@ -1047,12 +1168,14 @@ class DocumentStore:
                 if material is not None and markdown is not None:
                     self._write_bytes_atomic(directory / "full.md", markdown.encode("utf-8"))
                     self._write_json_atomic(directory / "material.json", material)
+                if pptx_preview is not None:
+                    self._write_json_atomic(directory / "pptx-preview.json", pptx_preview)
                 self._write_json_atomic(directory / "metadata.json", ready_metadata)
             return {
                 "document": deepcopy(ready_metadata),
                 "outline": deepcopy(outline),
             }
-        except (DocumentParserUnavailableError, DocumentParseError, DocumentValidationError) as exc:
+        except (DocumentParserUnavailableError, DocumentParseError, DocumentValidationError, DocumentTooLargeError) as exc:
             self._record_failure(
                 directory,
                 metadata,
@@ -1085,11 +1208,8 @@ class DocumentStore:
     def _verify_source_integrity(path: Path, metadata: dict[str, Any]) -> None:
         """Verify that the immutable source still matches its upload record."""
 
-        source_label = (
-            "原始 PDF"
-            if metadata.get("content_type") == "application/pdf"
-            else "原始 Markdown"
-        )
+        _, label = _SOURCE_NAMES[metadata["content_type"]]
+        source_label = f"原始 {label}"
         if path.is_symlink() or not path.is_file():
             raise DocumentValidationError(f"{source_label} 不存在或不可读取")
         expected_size = metadata.get("size_bytes")
@@ -1171,7 +1291,7 @@ class DocumentStore:
             raise DocumentValidationError("文档 ID 与存储记录不一致")
         if value.get("schema_version") != DOCUMENT_SCHEMA:
             raise DocumentValidationError("文档元数据版本不受支持")
-        if value.get("content_type") not in {"application/pdf", "text/markdown"}:
+        if value.get("content_type") not in _SOURCE_NAMES:
             raise DocumentValidationError("文档媒体类型无效")
         if not isinstance(value.get("filename"), str) or not value["filename"].strip():
             raise DocumentValidationError("文档文件名无效")
@@ -1249,6 +1369,9 @@ class DocumentStore:
         if metadata.get("content_type") == "text/markdown":
             if source.get("page_count") is not None or source.get("toc_pages") is not None:
                 raise DocumentValidationError("Markdown 教材不应伪造 PDF 页数")
+        elif metadata.get("content_type") == PPTX_MEDIA_TYPE:
+            if not _is_int(source.get("page_count")) or source["page_count"] <= 0 or source.get("toc_pages") is not None:
+                raise DocumentValidationError("PPTX 幻灯片页数或目录元数据无效")
         else:
             if not _is_int(source.get("page_count")) or source["page_count"] <= 0:
                 raise DocumentValidationError("教材页数无效")

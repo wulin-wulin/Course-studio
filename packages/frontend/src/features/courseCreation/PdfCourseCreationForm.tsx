@@ -10,25 +10,33 @@ import {
   X,
 } from "lucide-react";
 import {
+  fetchPptxPreview,
+  fetchTextbookOutline,
   parseTextbookDocument,
   uploadTextbookDocument,
+  type PptxOutlineCorrection,
+  type PptxPreview,
   type TextbookDocumentMetadata,
 } from "./api";
+import { buildPptxOutlineCorrection, PptxOutlineEditor, validatePptxOutline } from "./PptxOutlineEditor";
 import {
   isSupportedPdfTextbookFile,
   isSupportedMarkdownTextbookFile,
+  isSupportedPptxTextbookFile,
   isSupportedTextbookFile,
   MARKDOWN_TEXTBOOK_FILE_ACCEPT,
   PDF_TEXTBOOK_FILE_ACCEPT,
+  PPTX_TEXTBOOK_FILE_ACCEPT,
   TEXTBOOK_FILE_ACCEPT,
 } from "./setup";
 
 type ProcessingPhase = "idle" | "uploading" | "parsing" | "ready" | "error";
+export type TextbookUploadFormat = "all" | "pdf" | "markdown" | "pptx";
 
 type PdfCourseCreationFormProps = {
   disabled?: boolean;
   externalError?: string;
-  acceptedFormat?: "all" | "pdf" | "markdown";
+  acceptedFormat?: TextbookUploadFormat;
   onReady: (document: TextbookDocumentMetadata) => void;
   onCancel: () => void;
 };
@@ -44,6 +52,14 @@ export function PdfCourseCreationForm({
   const [document, setDocument] = useState<TextbookDocumentMetadata | null>(null);
   const [phase, setPhase] = useState<ProcessingPhase>("idle");
   const [error, setError] = useState("");
+  const [pptxReview, setPptxReview] = useState<{
+    preview: PptxPreview;
+    applied: PptxOutlineCorrection;
+    draft: PptxOutlineCorrection;
+  } | null>(null);
+  const pptxOnly = acceptedFormat === "pptx";
+  const format = TEXTBOOK_FORMATS[acceptedFormat];
+  const hasPptxChanges = pptxReview !== null && JSON.stringify(pptxReview.draft) !== JSON.stringify(pptxReview.applied);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestRef = useRef<AbortController | null>(null);
   // Keep the successful upload identity separate from the display state. A
@@ -63,6 +79,7 @@ export function PdfCourseCreationForm({
     requestRef.current = controller;
     setFile(nextFile);
     setDocument(existingDocument ?? null);
+    setPptxReview(null);
     if (!existingDocument) uploadedDocumentRef.current = null;
     setError("");
     setPhase(existingDocument ? "parsing" : "uploading");
@@ -86,7 +103,17 @@ export function PdfCourseCreationForm({
         filename: parsed.filename || uploaded.filename,
         sizeBytes: parsed.sizeBytes ?? uploaded.sizeBytes ?? nextFile.size,
       };
+      uploadedDocumentRef.current = readyDocument;
       setDocument(readyDocument);
+      if (pptxOnly) {
+        const [outline, preview] = await Promise.all([
+          fetchTextbookOutline(readyDocument.id, controller.signal),
+          fetchPptxPreview(readyDocument.id, controller.signal),
+        ]);
+        if (controller.signal.aborted) return;
+        const correction = buildPptxOutlineCorrection(outline);
+        setPptxReview({ preview, applied: correction, draft: correction });
+      }
       setPhase("ready");
     } catch (reason) {
       if (controller.signal.aborted) return;
@@ -95,7 +122,7 @@ export function PdfCourseCreationForm({
     } finally {
       if (requestRef.current === controller) requestRef.current = null;
     }
-  }, [onReady]);
+  }, [pptxOnly]);
 
   const chooseFile = (event: React.ChangeEvent<HTMLInputElement>) => {
     const nextFile = event.target.files?.[0];
@@ -110,35 +137,20 @@ export function PdfCourseCreationForm({
     // including when local validation rejects the new file before
     // ``processFile`` is called.
     uploadedDocumentRef.current = null;
-    const supported = acceptedFormat === "markdown"
-      ? isSupportedMarkdownTextbookFile(nextFile)
-      : acceptedFormat === "pdf"
-        ? isSupportedPdfTextbookFile(nextFile)
-        : isSupportedTextbookFile(nextFile);
+    setPptxReview(null);
+    const supported = format.supports(nextFile);
     if (!supported) {
       setFile(nextFile);
       setDocument(null);
       setPhase("error");
-      setError(
-        acceptedFormat === "markdown"
-          ? "请选择 Markdown 格式的教材文件（.md、.markdown）"
-          : acceptedFormat === "pdf"
-            ? "请选择 PDF 格式的教材文件（.pdf）"
-            : "请选择 PDF 或 Markdown 格式的教材文件（.pdf、.md）",
-      );
+      setError(format.unsupported);
       return;
     }
     if (nextFile.size <= 0) {
       setFile(nextFile);
       setDocument(null);
       setPhase("error");
-      setError(
-        acceptedFormat === "markdown"
-          ? "教材文件为空，请选择有效的 Markdown 文件"
-          : acceptedFormat === "pdf"
-            ? "教材文件为空，请选择有效的 PDF 文件"
-            : "教材文件为空，请选择有效的 PDF 或 Markdown 文件",
-      );
+      setError(format.empty);
       return;
     }
     void processFile(nextFile);
@@ -149,23 +161,70 @@ export function PdfCourseCreationForm({
     requestRef.current = null;
     setFile(null);
     setDocument(null);
+    setPptxReview(null);
     uploadedDocumentRef.current = null;
     setPhase("idle");
     setError("");
   };
 
   const retry = () => {
-    if (!file) return;
+    if (!file || !format.supports(file) || file.size <= 0) return;
     const existingDocument = uploadedDocumentRef.current ?? document ?? undefined;
     void processFile(file, existingDocument);
+  };
+
+  const confirm = async () => {
+    if (!document || requestRef.current) return;
+    if (!pptxOnly) {
+      onReady(document);
+      return;
+    }
+    if (!pptxReview) return;
+    const { draft, preview } = pptxReview;
+    const issue = validatePptxOutline(draft, preview.slideCount);
+    if (issue) {
+      setError(issue);
+      return;
+    }
+    if (!hasPptxChanges) {
+      onReady(document);
+      return;
+    }
+
+    const controller = new AbortController();
+    requestRef.current = controller;
+    setError("");
+    setPhase("parsing");
+    try {
+      const parsed = await parseTextbookDocument(document.id, document.filename, controller.signal, draft);
+      if (controller.signal.aborted) return;
+      const [outline, updatedPreview] = await Promise.all([
+        fetchTextbookOutline(parsed.id, controller.signal),
+        fetchPptxPreview(parsed.id, controller.signal),
+      ]);
+      if (controller.signal.aborted) return;
+      const correctedDocument = { ...document, ...parsed };
+      uploadedDocumentRef.current = correctedDocument;
+      setDocument(correctedDocument);
+      const correction = buildPptxOutlineCorrection(outline);
+      setPptxReview({ preview: updatedPreview, draft: correction, applied: correction });
+    } catch (reason) {
+      if (!controller.signal.aborted) {
+        setError(reason instanceof Error ? reason.message : "PPT 纲要保存失败，请重试");
+      }
+    } finally {
+      if (requestRef.current === controller) {
+        requestRef.current = null;
+        setPhase("ready");
+      }
+    }
   };
 
   const busy = phase === "uploading" || phase === "parsing";
   const progress = phase === "uploading" ? 38 : phase === "parsing" ? 76 : phase === "ready" ? 100 : 0;
   const visibleError = error || externalError;
   const summary = document?.outlineSummary;
-  const markdownOnly = acceptedFormat === "markdown";
-  const pdfOnly = acceptedFormat === "pdf";
+  const canRetry = phase === "error" && file && file.size > 0 && format.supports(file);
 
   return (
     <section
@@ -178,18 +237,10 @@ export function PdfCourseCreationForm({
         </div>
         <div className="min-w-0">
           <div className="text-xs font-semibold text-primary-text">
-            {markdownOnly
-              ? "从 Markdown 生成知识图谱"
-              : pdfOnly
-                ? "上传 PDF 生成知识森林"
-                : "上传教材文件"}
+            {format.title}
           </div>
           <div className="mt-0.5 text-xs leading-relaxed text-text-secondary">
-            {markdownOnly
-              ? "上传 MinerU 输出的 full.md 或结构化 Markdown，系统将读取章节、知识点和正文内容。"
-              : pdfOnly
-                ? "PDF 课程需要教材正文。请在「MinerU 设置」选择「在线 MinerU」，再上传并解析。"
-                : "支持 PDF 和结构化 Markdown。上传 PDF 时请在「MinerU 设置」启用在线解析。"}
+            {format.description}
           </div>
         </div>
       </div>
@@ -205,13 +256,7 @@ export function PdfCourseCreationForm({
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary-light text-primary">
               <Upload className="h-5 w-5" />
             </span>
-            <strong className="text-xs text-text-primary">
-              {markdownOnly
-                ? "选择 Markdown 教材"
-                : pdfOnly
-                  ? "选择 PDF 教材"
-                  : "选择 PDF 或 Markdown 教材"}
-            </strong>
+            <strong className="text-xs text-text-primary">{format.choose}</strong>
             <span className="text-xs text-text-secondary">选择后会自动上传并解析</span>
           </button>
         ) : (
@@ -251,7 +296,7 @@ export function PdfCourseCreationForm({
                     ) : (
                       <CheckCircle2 className="h-3.5 w-3.5" />
                     )}
-                    {phaseLabel(phase, markdownOnly || pdfOnly)}
+                    {phaseLabel(phase, acceptedFormat !== "all")}
                   </span>
                   <span className="text-text-secondary">{progress}%</span>
                 </div>
@@ -272,11 +317,7 @@ export function PdfCourseCreationForm({
               <BookOpenCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
               <div className="min-w-0">
                 <strong className="block text-xs text-text-primary">
-                  {markdownOnly
-                    ? "Markdown 教材解析完成"
-                    : pdfOnly
-                      ? "PDF 教材解析完成"
-                      : "教材结构解析完成"}
+                  {format.ready}
                 </strong>
                 <p className="mt-1 text-xs leading-relaxed text-text-secondary">
                   {formatOutlineSummary(summary)}
@@ -286,6 +327,18 @@ export function PdfCourseCreationForm({
           </div>
         )}
 
+        {pptxReview && pptxOnly && (
+          <PptxOutlineEditor
+            preview={pptxReview.preview}
+            draft={pptxReview.draft}
+            disabled={busy || disabled}
+            onChange={(draft) => {
+              setError("");
+              setPptxReview({ ...pptxReview, draft });
+            }}
+          />
+        )}
+
         {visibleError && (
           <div className="flex items-start gap-2 rounded-lg border border-error/20 bg-error/5 px-3 py-2 text-xs text-error">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -293,7 +346,7 @@ export function PdfCourseCreationForm({
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-3">
+        <div className={`flex items-center justify-between gap-2 border-t border-border/70 ${pptxOnly ? "sticky bottom-0 z-10 -mx-3.5 -mb-3.5 bg-surface px-3.5 py-3" : "pt-3"}`}>
           <button
             type="button"
             onClick={onCancel}
@@ -303,7 +356,7 @@ export function PdfCourseCreationForm({
             取消
           </button>
           <div className="flex items-center gap-2">
-            {phase === "error" && file && (
+            {canRetry && (
               <button
                 type="button"
                 onClick={retry}
@@ -317,12 +370,12 @@ export function PdfCourseCreationForm({
             {phase === "ready" && document && (
               <button
                 type="button"
-                onClick={() => onReady(document)}
-                disabled={disabled}
+                onClick={() => void confirm()}
+                disabled={disabled || (pptxOnly && !pptxReview)}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-white shadow-sm hover:bg-primary-hover disabled:opacity-50"
               >
                 <BookOpenCheck className="h-3.5 w-3.5" />
-                {markdownOnly || pdfOnly ? "开始生成知识图谱" : "使用此教材创建"}
+                {hasPptxChanges ? "保存纲要修改" : acceptedFormat !== "all" ? "开始生成知识图谱" : "使用此教材创建"}
               </button>
             )}
           </div>
@@ -331,13 +384,7 @@ export function PdfCourseCreationForm({
         <input
           ref={inputRef}
           type="file"
-          accept={
-            markdownOnly
-              ? MARKDOWN_TEXTBOOK_FILE_ACCEPT
-              : pdfOnly
-                ? PDF_TEXTBOOK_FILE_ACCEPT
-                : TEXTBOOK_FILE_ACCEPT
-          }
+          accept={format.accept}
           onChange={chooseFile}
           className="hidden"
         />
@@ -346,14 +393,57 @@ export function PdfCourseCreationForm({
   );
 }
 
-function phaseLabel(phase: ProcessingPhase, markdownOnly = false) {
+const TEXTBOOK_FORMATS = {
+  all: {
+    accept: TEXTBOOK_FILE_ACCEPT,
+    supports: isSupportedTextbookFile,
+    title: "上传教材文件",
+    description: "支持 PDF 和结构化 Markdown。上传 PDF 时请在「MinerU 设置」启用在线解析。",
+    choose: "选择 PDF 或 Markdown 教材",
+    ready: "教材结构解析完成",
+    unsupported: "请选择 PDF 或 Markdown 格式的教材文件（.pdf、.md）",
+    empty: "教材文件为空，请选择有效的 PDF 或 Markdown 文件",
+  },
+  pdf: {
+    accept: PDF_TEXTBOOK_FILE_ACCEPT,
+    supports: isSupportedPdfTextbookFile,
+    title: "上传 PDF 生成知识森林",
+    description: "PDF 课程需要教材正文。请在「MinerU 设置」选择「在线 MinerU」，再上传并解析。",
+    choose: "选择 PDF 教材",
+    ready: "PDF 教材解析完成",
+    unsupported: "请选择 PDF 格式的教材文件（.pdf）",
+    empty: "教材文件为空，请选择有效的 PDF 文件",
+  },
+  markdown: {
+    accept: MARKDOWN_TEXTBOOK_FILE_ACCEPT,
+    supports: isSupportedMarkdownTextbookFile,
+    title: "从 Markdown 生成知识图谱",
+    description: "上传 MinerU 输出的 full.md 或结构化 Markdown，系统将读取章节、知识点和正文内容。",
+    choose: "选择 Markdown 教材",
+    ready: "Markdown 教材解析完成",
+    unsupported: "请选择 Markdown 格式的教材文件（.md、.markdown）",
+    empty: "教材文件为空，请选择有效的 Markdown 文件",
+  },
+  pptx: {
+    accept: PPTX_TEXTBOOK_FILE_ACCEPT,
+    supports: isSupportedPptxTextbookFile,
+    title: "从 PPT 生成知识图谱",
+    description: "上传一份已排好顺序的 .pptx 课件。解析完成后，可核对和调整纲要。",
+    choose: "选择 PPTX 课件",
+    ready: "PPT 课件解析完成",
+    unsupported: "请选择 PowerPoint 演示文稿（.pptx）",
+    empty: "PPTX 文件为空，请选择有效的课件",
+  },
+};
+
+function phaseLabel(phase: ProcessingPhase, dedicatedFormat = false) {
   switch (phase) {
     case "uploading":
       return "正在上传教材";
     case "parsing":
       return "正在整理教材结构与正文材料";
     case "ready":
-      return markdownOnly
+      return dedicatedFormat
         ? "解析完成，请确认后生成知识图谱"
         : "解析完成，请确认后开始课程创建";
     case "error":

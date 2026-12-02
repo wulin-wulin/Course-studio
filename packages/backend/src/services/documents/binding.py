@@ -14,6 +14,7 @@ import uuid
 from typing import Any
 
 from .store import (
+    PPTX_MEDIA_TYPE,
     DocumentError,
     DocumentNotFoundError,
     DocumentNotReadyError,
@@ -339,8 +340,9 @@ def bind_textbook_workspace(
     source_outline = store.get_outline(resolved_document_id)
     material: dict[str, Any] | None = None
     markdown: str | None = None
+    requires_material = metadata.get("content_type") in {"text/markdown", PPTX_MEDIA_TYPE}
     should_bind_material = (
-        metadata.get("content_type") == "text/markdown"
+        requires_material
         or existing is None
         or existing.input_material_path is not None
     )
@@ -349,8 +351,8 @@ def bind_textbook_workspace(
             material = store.get_material(resolved_document_id)
             markdown = store.get_markdown(resolved_document_id)
         except DocumentNotFoundError:
-            if metadata.get("content_type") == "text/markdown":
-                raise TextbookBindingError("Markdown 教材缺少正文材料索引")
+            if requires_material:
+                raise TextbookBindingError("教材缺少正文材料索引")
     course_id = course_id_for_document(resolved_document_id)
     normalized = _normalize_outline(metadata, source_outline, course_id, material)
     structure_sha256 = _hash_json(

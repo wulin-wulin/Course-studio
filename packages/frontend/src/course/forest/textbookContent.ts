@@ -340,7 +340,11 @@ export function textbookSourceHeading(span: ForestSourceSpan): string {
 
 export function textbookSourceLocator(span: ForestSourceSpan): string {
   const parts: string[] = [];
-  if (span.page !== undefined) parts.push(`第 ${span.page} 页`);
+  if (span.page !== undefined) {
+    const slideHeading = `幻灯片 ${span.page}`;
+    const isSlide = span.headingPath.some((heading) => heading === slideHeading || heading.startsWith(`${slideHeading} ·`));
+    parts.push(`${isSlide ? "原课件" : ""}第 ${span.page} 页`);
+  }
   parts.push(`Markdown 第 ${span.lineStart}–${span.lineEnd} 行`);
   return parts.join(" · ");
 }

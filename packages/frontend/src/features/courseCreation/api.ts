@@ -35,18 +35,35 @@ export type TextbookOutlinePoint = {
   id: string;
   title: string;
   order?: number;
+  page?: number;
 };
 
 export type TextbookOutlineChapter = {
   id: string;
   title: string;
   order?: number;
+  page?: number;
   points: TextbookOutlinePoint[];
 };
 
 export type TextbookOutline = {
   title?: string;
   chapters: TextbookOutlineChapter[];
+};
+
+export type PptxChapterCorrection = {
+  title: string;
+  start_slide: number;
+  points?: { title: string; start_slide: number }[];
+};
+
+export type PptxOutlineCorrection = { chapters: PptxChapterCorrection[] };
+
+export type PptxPreview = {
+  slideCount: number;
+  hiddenSlides: number[];
+  lowTextSlides: number[];
+  warnings: string[];
 };
 
 export class DocumentApiError extends Error {
@@ -81,10 +98,18 @@ export async function parseTextbookDocument(
   documentId: string,
   fallbackFilename = "",
   signal?: AbortSignal,
+  correction?: PptxOutlineCorrection,
 ): Promise<TextbookDocumentMetadata> {
   const response = await fetch(
     `/api/documents/${encodeURIComponent(documentId)}/parse`,
-    { method: "POST", signal },
+    {
+      method: "POST",
+      signal,
+      ...(correction && {
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(correction),
+      }),
+    },
   );
   const payload = await readResponsePayload(response);
   if (!response.ok) {
@@ -115,6 +140,36 @@ export async function fetchTextbookOutline(
     throw makeApiError(response.status, payload, "教材纲要加载失败");
   }
   return parseTextbookOutline(payload);
+}
+
+export async function fetchPptxPreview(
+  documentId: string,
+  signal?: AbortSignal,
+): Promise<PptxPreview> {
+  const response = await fetch(
+    `/api/documents/${encodeURIComponent(documentId)}/pptx-preview`,
+    { cache: "no-store", signal },
+  );
+  const payload = await readResponsePayload(response);
+  if (!response.ok) {
+    throw makeApiError(response.status, payload, "PPT 课件预览加载失败");
+  }
+  if (!isRecord(payload) || !isPositiveInteger(payload.slide_count)) {
+    throw new DocumentApiError("PPT 课件预览缺少有效页数");
+  }
+  const slideCount = payload.slide_count;
+  const readSlides = (values: unknown): number[] => {
+    if (!Array.isArray(values)) return [];
+    return values.filter((value) => isPositiveInteger(value) && value <= slideCount);
+  };
+  return {
+    slideCount,
+    hiddenSlides: readSlides(payload.hidden_slides),
+    lowTextSlides: readSlides(payload.low_text_slides),
+    warnings: Array.isArray(payload.warnings)
+      ? payload.warnings.filter((value): value is string => typeof value === "string" && Boolean(value.trim()))
+      : [],
+  };
 }
 
 export async function uploadCurriculumDocument(
@@ -307,12 +362,14 @@ function parseTextbookOutline(payload: unknown): TextbookOutline {
         id: pointId,
         title: pointTitle,
         ...optionalNumber("order", point.order),
+        ...(isPositiveInteger(point.page) ? { page: point.page } : {}),
       };
     });
     return {
       id,
       title,
       ...optionalNumber("order", chapter.order),
+      ...(isPositiveInteger(chapter.page) ? { page: chapter.page } : {}),
       points,
     };
   });
@@ -387,4 +444,8 @@ function optionalNumber<Key extends string>(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
 }

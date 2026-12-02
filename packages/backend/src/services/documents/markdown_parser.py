@@ -22,6 +22,7 @@ MARKDOWN_PARSER_NAME = "markdown-import"
 DEFAULT_CHUNK_CHARACTERS = 12_000
 
 _HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+_GENERATED_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.+)$")
 _FENCE_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
 _IMAGE_RE = re.compile(r"!\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
 _NUMBER_PREFIX_RE = re.compile(
@@ -105,9 +106,10 @@ def _heading_number(value: str) -> tuple[int, ...] | None:
     return None
 
 
-def _headings(lines: list[str]) -> list[_Heading]:
+def _headings(lines: list[str], *, generated: bool = False) -> list[_Heading]:
     headings: list[_Heading] = []
     fence: str | None = None
+    heading_pattern = _GENERATED_HEADING_RE if generated else _HEADING_RE
     for line_number, line in enumerate(lines, start=1):
         fence_match = _FENCE_RE.match(line)
         if fence_match:
@@ -119,7 +121,7 @@ def _headings(lines: list[str]) -> list[_Heading]:
             continue
         if fence is not None:
             continue
-        match = _HEADING_RE.match(line)
+        match = heading_pattern.match(line)
         if match:
             raw_title = match.group(2)
             title = _clean_title(raw_title)
@@ -233,7 +235,8 @@ def _asset_refs(value: str) -> list[str]:
 
 
 def _section_records(
-    lines: list[str], headings: list[_Heading], document_title_line: int | None
+    lines: list[str], headings: list[_Heading], document_title_line: int | None,
+    heading_pages: dict[int, int] | None = None,
 ) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     path_stack: list[tuple[int, str]] = []
@@ -255,7 +258,7 @@ def _section_records(
                 "heading_path": [title for _, title in path_stack],
                 "line_start": heading.line,
                 "line_end": line_end,
-                "page": None,
+                "page": heading_pages.get(heading.line) if heading_pages else None,
                 "asset_refs": _asset_refs(content),
                 "sha256": _sha256_text(content),
             }
@@ -453,6 +456,8 @@ def build_markdown_artifacts(
     sha256: str,
     parser_name: str = MARKDOWN_PARSER_NAME,
     max_chunk_characters: int = DEFAULT_CHUNK_CHARACTERS,
+    heading_pages: dict[int, int] | None = None,
+    page_count: int | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return a two-level outline plus line-addressable textbook material."""
 
@@ -465,13 +470,13 @@ def build_markdown_artifacts(
 
     normalized = markdown.replace("\r\n", "\n").replace("\r", "\n")
     lines = normalized.split("\n")
-    headings = _headings(lines)
+    headings = _headings(lines, generated=heading_pages is not None)
     if not headings:
         raise DocumentParseError("Markdown 中没有可识别的 ATX 标题（# 标题）")
     title, chapter_level, title_line, numbered_chapters = (
         _document_and_chapter_level(headings, filename)
     )
-    sections = _section_records(lines, headings, title_line)
+    sections = _section_records(lines, headings, title_line, heading_pages)
     if not sections:
         raise DocumentParseError("Markdown 中没有可作为教材结构的章节")
     chunks = _chunk_records(lines, sections, max_chunk_characters)
@@ -486,6 +491,7 @@ def build_markdown_artifacts(
         headings=headings,
         numbered_chapters=numbered_chapters,
     )
+    outline["source"]["page_count"] = page_count
     chunks_by_section: dict[str, list[str]] = {}
     for chunk in chunks:
         for section_id in chunk["section_ids"]:

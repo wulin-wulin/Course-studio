@@ -19,6 +19,7 @@ import {
   Loader2,
   MessageCircle,
   PanelRightClose,
+  Presentation,
   RefreshCw,
   ServerCog,
   Send,
@@ -65,8 +66,9 @@ import {
   prepareCourseCreationRequest,
   prepareMarkdownCourseCreationRequest,
   preparePdfCourseCreationRequest,
+  preparePptxCourseCreationRequest,
 } from "@/features/courseCreation/setup";
-import { PdfCourseCreationForm } from "@/features/courseCreation/PdfCourseCreationForm";
+import { PdfCourseCreationForm, type TextbookUploadFormat } from "@/features/courseCreation/PdfCourseCreationForm";
 import { CurriculumCourseCreationForm } from "@/features/courseCreation/CurriculumCourseCreationForm";
 import type {
   CurriculumDocumentMetadata,
@@ -99,7 +101,6 @@ type AgentRunStatus = {
 type ConnectionState = "connecting" | "connected" | "disconnected";
 type AgentWorkflow = "default" | "course-create";
 type CourseCreationSource = "topic" | "textbook" | "textbook-curriculum";
-type TextbookUploadFormat = "all" | "pdf" | "markdown";
 
 type SubmitAgentRequest = {
   conversationId: string;
@@ -1098,14 +1099,14 @@ export function AgentPanel({ onCollapse, onOpenReview }: AgentPanelProps) {
     stickToBottomRef.current = true;
   }, [isRunning, mode, workflow]);
 
-  const startPdfCourseCreation = useCallback(() => {
+  const startTextbookCourseCreation = useCallback((format: "pdf" | "pptx") => {
     if (mode !== "agent" || isRunning || workflow === "course-create") return;
     setHistoryOpen(false);
     setModeInfoOpen(false);
     setCourseDeleteOpen(false);
     setCourseCreationSetupError("");
     setCourseCreationSource("textbook");
-    setTextbookUploadFormat("pdf");
+    setTextbookUploadFormat(format);
     setCourseCreationSetupOpen(true);
     stickToBottomRef.current = true;
   }, [isRunning, mode, workflow]);
@@ -1181,12 +1182,14 @@ export function AgentPanel({ onCollapse, onOpenReview }: AgentPanelProps) {
     launchCourseCreation(request);
   }, [launchCourseCreation]);
 
-  const confirmPdfCourseCreation = useCallback((
+  const confirmTextbookCourseCreation = useCallback((
     document: TextbookDocumentMetadata,
   ) => {
     const request = textbookUploadFormat === "markdown"
       ? prepareMarkdownCourseCreationRequest(document)
-      : preparePdfCourseCreationRequest(document);
+      : textbookUploadFormat === "pptx"
+        ? preparePptxCourseCreationRequest(document)
+        : preparePdfCourseCreationRequest(document);
     if (!request) {
       setCourseCreationSetupError("教材信息不完整，请重新上传教材文件。");
       return;
@@ -1751,7 +1754,8 @@ export function AgentPanel({ onCollapse, onOpenReview }: AgentPanelProps) {
                 disabled={isRunning}
                 externalError={courseCreationSetupError}
                 acceptedFormat={textbookUploadFormat}
-                onReady={confirmPdfCourseCreation}
+                key={textbookUploadFormat}
+                onReady={confirmTextbookCourseCreation}
                 onCancel={cancelCourseCreationSetup}
               />
             )}
@@ -1839,7 +1843,7 @@ export function AgentPanel({ onCollapse, onOpenReview }: AgentPanelProps) {
                   </button>
                   <button
                     type="button"
-                    onClick={startPdfCourseCreation}
+                    onClick={() => startTextbookCourseCreation("pdf")}
                     disabled={isRunning || workflow === "course-create" || courseCreationSetupOpen}
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-semibold text-success-text transition-colors hover:border-emerald-300 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
                     title={
@@ -1850,6 +1854,16 @@ export function AgentPanel({ onCollapse, onOpenReview }: AgentPanelProps) {
                   >
                     <FileText className="h-3.5 w-3.5" />
                     PDF 生成图谱
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => startTextbookCourseCreation("pptx")}
+                    disabled={isRunning || workflow === "course-create" || courseCreationSetupOpen}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-2 py-1 text-xs font-semibold text-orange-900 transition-colors hover:border-orange-300 hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    title="上传 .pptx 课件，确认纲要后生成知识图谱"
+                  >
+                    <Presentation className="h-3.5 w-3.5" />
+                    PPT 生成图谱
                   </button>
                   <button
                     type="button"

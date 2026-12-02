@@ -400,6 +400,14 @@ test("source presentation separates learner location from technical audit fields
     contentContract.textbookSourceLocator(span),
     "第 7 页 · Markdown 第 12–20 行",
   );
+  assert.equal(
+    contentContract.textbookSourceLocator({ ...span, headingPath: [...span.headingPath, "幻灯片 7 · 示例"] }),
+    "原课件第 7 页 · Markdown 第 12–20 行",
+  );
+  assert.equal(
+    contentContract.textbookSourceLocator({ ...span, headingPath: [...span.headingPath, "幻灯片 7"] }),
+    "原课件第 7 页 · Markdown 第 12–20 行",
+  );
   assert.deepEqual(contentContract.textbookSourceTechnicalDetails(span), {
     materialId: "material-1",
     blockIds: ["source-block-1"],

@@ -1,4 +1,4 @@
-"""HTTP API for textbook PDF/Markdown uploads and outline extraction.
+"""HTTP API for PDF, Markdown and PPTX textbook uploads and outline extraction.
 
 The upload is intentionally separate from the course creation WebSocket.  A
 source document is persisted and parsed first, then its immutable outline can
@@ -10,10 +10,11 @@ store.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Callable, TypeVar
+from typing import Annotated, Any, Callable, TypeVar
 
 from fastapi import APIRouter, HTTPException, UploadFile, status
 from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from ..config import settings
 from ..services.documents import (
@@ -31,10 +32,30 @@ from ..services.documents import (
 from ..services.documents.local_parser import parse_pdf_outline
 from ..services.documents.markdown_parser import parse_markdown_document
 from ..services.documents.mineru_parser import parse_mineru_pdf
+from ..services.documents.store import PPTX_MEDIA_TYPE
 
 
 router = APIRouter()
 T = TypeVar("T")
+SlideTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+SlideNumber = Annotated[int, Field(strict=True, ge=1)]
+
+
+class SlidePoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: SlideTitle
+    start_slide: SlideNumber
+
+
+class SlideChapter(SlidePoint):
+    points: list[SlidePoint] = Field(default_factory=list, max_length=600)
+
+
+class DocumentParseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chapters: list[SlideChapter] = Field(min_length=1, max_length=600)
 
 
 async def _run(operation: Callable[..., T], *args: Any, **kwargs: Any) -> T:
@@ -66,16 +87,19 @@ async def upload_document(file: UploadFile):
     if not file.filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="缺少教材文件名")
     media_type = str(file.content_type or "").split(";", 1)[0].strip().lower()
+    filename = file.filename.lower()
     is_markdown = (
-        file.filename.lower().endswith((".md", ".markdown"))
+        filename.endswith((".md", ".markdown"))
         or media_type in {"text/markdown", "application/markdown"}
     )
-    operation = (
-        get_document_store().create_markdown_upload
-        if is_markdown
-        else get_document_store().create_upload
-    )
+    store = get_document_store()
     try:
+        if filename.endswith((".ppt", ".pptm")):
+            raise HTTPException(status_code=415, detail="请将演示文稿另存为 .pptx 后上传")
+        if filename.endswith(".pptx") or media_type == PPTX_MEDIA_TYPE:
+            operation = store.create_pptx_upload
+        else:
+            operation = store.create_markdown_upload if is_markdown else store.create_upload
         return await _run(
             operation,
             file.file,
@@ -92,14 +116,20 @@ async def get_document(document_id: str):
 
 
 @router.post("/{document_id}/parse")
-async def parse_document(document_id: str):
-    return await _run(_parse_selected_document, document_id)
+async def parse_document(document_id: str, request: DocumentParseRequest | None = None):
+    return await _run(_parse_selected_document, document_id, request)
 
 
-def _parse_selected_document(document_id: str):
-    document = get_document_store().get(document_id)
+def _parse_selected_document(document_id: str, request: DocumentParseRequest | None = None):
+    store = get_document_store()
+    document = store.get(document_id)
+    if document["content_type"] == PPTX_MEDIA_TYPE:
+        chapters = request.model_dump(exclude_defaults=True)["chapters"] if request else None
+        return store.parse_pptx(document_id, chapters)
+    if request is not None:
+        raise DocumentValidationError("仅 PPTX 文档支持幻灯片结构编辑")
     if document.get("content_type") == "text/markdown":
-        return get_document_store().parse(
+        return store.parse(
             document_id,
             parser=parse_markdown_document,
             parser_name="markdown-import",
@@ -110,9 +140,14 @@ def _parse_selected_document(document_id: str):
     )
     parser = parse_mineru_pdf if use_mineru else parse_pdf_outline
     parser_name = f"mineru-{settings.mineru_model_version}" if use_mineru else "local-pdftotext"
-    return get_document_store().parse(
+    return store.parse(
         document_id, parser=parser, parser_name=parser_name,
     )
+
+
+@router.get("/{document_id}/pptx-preview")
+async def get_pptx_preview(document_id: str):
+    return await _run(get_document_store().get_pptx_preview, document_id)
 
 
 @router.get("/{document_id}/outline")
