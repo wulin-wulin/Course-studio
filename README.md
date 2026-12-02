@@ -377,6 +377,24 @@ $plan = "course-data/videos/$courseId/manifest.json"
 & $videoPython scripts/course_video_demo.py --course-id $courseId publish --plan $plan --video-dir "E:\video"
 ```
 
+## 导出课程交付包
+
+从仓库根目录运行，使用已安装后端依赖的 Python 3.11+ 环境。
+
+```bash
+python scripts/export_course_delivery.py --course-id software-engineering --output .runtime/deliveries/software-engineering.zip
+```
+
+`--output` 可以指定一个新目录或 `.zip` 文件。交付包始终包含知识图谱和字段说明，
+若有已发布的视频切片，脚本会自动打包并附上原视频时码。
+
+- `--ability-course-id` 追加指定的能力图谱，并在知识图谱写入 `abilityGraphId`。
+- `--question-bank-id` 从指定题库导入仅引用当前课程的习题，交付中的 `knowledgeRefs` 留空。
+- `--graph-id`、`--ability-graph-id` 可指定对外使用的图谱 ID，默认沿用对应课程包 ID。
+  多门课共享能力图谱时，应传相同的能力课程包 ID 和能力图谱 ID。
+
+`scripts/export_agent_development_delivery.py --output <路径>` 保留《智能体（Agent）开发》的交付参数。
+
 ## 本地运行
 
 在三个终端中分别启动后端、前端与 OpenCode：
