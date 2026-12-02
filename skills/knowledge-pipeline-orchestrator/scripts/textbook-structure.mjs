@@ -168,7 +168,7 @@ export function assertTextbookSourceUnchanged(
     assertOptionalSourceFields(
       sourceChapter,
       workflowChapter,
-      ['number', 'page'],
+      ['number', 'page', 'learning_goal'],
       `章节 ${sourceChapterId}`,
     );
 
@@ -210,7 +210,7 @@ export function assertTextbookSourceUnchanged(
         assertOptionalSourceFields(
           expectedSourcePoint,
           workflowPoint,
-          ['number', 'page'],
+          ['number', 'page', 'learning_goal'],
           `知识点 ${pointId}`,
         );
         sourceCursor += 1;

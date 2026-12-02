@@ -22,6 +22,9 @@ DOCUMENT_SCHEMA = "document-import/1.0"
 OUTLINE_SCHEMA = "textbook-outline/1.0"
 LOCAL_PARSER_NAME = "local-pdftotext"
 PPTX_PARSER_NAME = "pptx-import"
+PPTX_PROCESSING_VERSION = 3
+PPTX_LEARNING_GOAL_MAX_CHARS = 240
+PPTX_THROUGHLINE_MAX_CHARS = 500
 PPTX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 _SOURCE_NAMES = {
     "application/pdf": ("source.pdf", "PDF"),
@@ -589,25 +592,76 @@ class DocumentStore:
             return deepcopy(metadata)
 
     def parse_pptx(
-        self, document_id: str, chapters: list[dict[str, Any]] | None = None,
+        self, document_id: str, chapters: list[dict[str, Any]] | None = None, *,
+        retry_structure: bool = False, structure_model: str | None = None,
     ) -> dict[str, Any]:
         from .pptx_parser import parse_pptx_document
+        from .pptx_structure import PPTX_PRO_MODEL, PPTX_STRUCTURE_MODEL
 
-        if chapters is not None:
-            document_id = self._pptx_revision(document_id, chapters)
+        if structure_model is not None and structure_model not in {PPTX_STRUCTURE_MODEL, PPTX_PRO_MODEL}:
+            raise DocumentValidationError("PPT 智能编排模型无效")
+
         with self._lock:
-            directory = self._document_dir(document_id)
             metadata = self.get(document_id)
             if metadata["content_type"] != PPTX_MEDIA_TYPE:
                 raise DocumentValidationError("仅 PPTX 文档支持幻灯片结构编辑")
-            revision_path = self._within_root(directory / "pptx-structure.json")
-            saved = self._read_json(revision_path)["chapters"] if revision_path.exists() else None
+            revision_path = self._within_root(self._document_dir(document_id) / "pptx-structure.json")
+            saved = self._read_json(revision_path) if revision_path.exists() else {}
+            preview = self.get_pptx_preview(document_id) if metadata["status"] == "ready" else {}
+
+            revision = {"processing_version": PPTX_PROCESSING_VERSION}
+            if chapters is not None:
+                revision["chapters"] = chapters
+                for key in ("course_goal", "throughline"):
+                    if preview.get(key):
+                        revision[key] = preview[key]
+            elif retry_structure:
+                if preview.get("structure_strategy") != "rules":
+                    raise DocumentValidationError("只有规则纲要可以重新识别")
+                revision["retry_of"] = document_id
+                if requested_model := structure_model or saved.get("structure_model"):
+                    revision["structure_model"] = requested_model
+            elif structure_model is not None and saved.get("structure_model") != structure_model:
+                revision["structure_model"] = structure_model
+            elif saved or not preview or preview.get("processing_version") == PPTX_PROCESSING_VERSION:
+                revision = None
+
+            # A legacy base document can already be bound to a course. Its
+            # original evidence remains readable under its original ID.
+            if revision is not None:
+                document_id = self._pptx_revision(document_id, revision)
+                saved = revision
+
+        planner = self._plan_pptx_chapters
+        if model := saved.get("structure_model"):
+            planner = partial(planner, model=model)
+
+        def parse_version(path: Path, **kwargs: Any) -> dict[str, Any]:
+            return parse_pptx_document(
+                path, **kwargs, chapters=saved.get("chapters"), course_goal=saved.get("course_goal"),
+                throughline=saved.get("throughline"), chapter_planner=planner,
+            )
+
         return self.parse(
-            document_id, parser=partial(parse_pptx_document, chapters=saved), parser_name=PPTX_PARSER_NAME,
+            document_id, parser=parse_version, parser_name=PPTX_PARSER_NAME,
         )
 
-    def _pptx_revision(self, document_id: str, chapters: list[dict[str, Any]]) -> str:
-        structure = {"chapters": chapters}
+    def _plan_pptx_chapters(self, title, slides, proposed_chapters, *, preserve_chapters, model=None):
+        from .pptx_structure import PPTX_STRUCTURE_MODEL, PptxSlideEvidence, plan_pptx_structure
+
+        evidence = [
+            PptxSlideEvidence(
+                page=slide.number, title=slide.title, visible="\n".join(slide.blocks),
+                notes="\n".join(slide.notes), hidden=slide.hidden,
+            )
+            for slide in slides
+        ]
+        return plan_pptx_structure(
+            evidence, proposed_chapters, course_title=title, preserve_chapters=preserve_chapters,
+            timeout_seconds=self.parse_timeout_seconds, model=model or PPTX_STRUCTURE_MODEL,
+        )
+
+    def _pptx_revision(self, document_id: str, structure: dict[str, Any]) -> str:
         structure_sha = hashlib.sha256(_json_bytes(structure)).hexdigest()
         with self._lock:
             source_dir = self._document_dir(document_id)
@@ -1389,16 +1443,15 @@ class DocumentStore:
         point_ids: set[str] = set()
         point_numbers: set[str] = set()
         point_count = 0
+        goal_field = {"learning_goal"} if metadata.get("content_type") == PPTX_MEDIA_TYPE else set()
+        chapter_fields = {"id", "number", "title", "page", "order", "points"}
         for chapter_index, chapter in enumerate(chapters):
-            if not isinstance(chapter, dict) or set(chapter) != {
-                "id",
-                "number",
-                "title",
-                "page",
-                "order",
-                "points",
-            }:
+            if (
+                not isinstance(chapter, dict) or not chapter_fields.issubset(chapter)
+                or not set(chapter).issubset(chapter_fields | goal_field)
+            ):
                 raise DocumentValidationError("教材章节结构无效")
+            self._validate_learning_goal(chapter)
             number = chapter.get("number")
             expected_id = f"chapter-{number}" if isinstance(number, str) else ""
             if not isinstance(number, str) or not _CHAPTER_NUMBER_RE.fullmatch(number):
@@ -1426,13 +1479,14 @@ class DocumentStore:
                     "order",
                     "origin",
                 }
-                allowed_point_fields = required_point_fields | {"source_refs"}
+                allowed_point_fields = required_point_fields | {"source_refs"} | goal_field
                 if (
                     not isinstance(point, dict)
                     or not required_point_fields.issubset(point)
                     or not set(point).issubset(allowed_point_fields)
                 ):
                     raise DocumentValidationError("教材知识点结构无效")
+                self._validate_learning_goal(point)
                 point_number = point.get("number")
                 if (
                     not isinstance(point_number, str)
@@ -1474,6 +1528,13 @@ class DocumentStore:
                     raise DocumentValidationError("教材知识点数量超过限制")
         if point_count == 0:
             raise DocumentValidationError("教材纲要至少需要一个知识点")
+
+    @staticmethod
+    def _validate_learning_goal(item: dict[str, Any]) -> None:
+        if "learning_goal" in item:
+            goal = item["learning_goal"]
+            if not isinstance(goal, str) or not 1 <= len(goal.strip()) <= PPTX_LEARNING_GOAL_MAX_CHARS:
+                raise DocumentValidationError("PPT 学习目标不能为空或超过长度上限")
 
     def _validate_material(self, value: Any, metadata: dict[str, Any]) -> None:
         from .markdown_parser import MATERIAL_SCHEMA

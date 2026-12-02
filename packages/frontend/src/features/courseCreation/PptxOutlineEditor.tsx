@@ -1,14 +1,16 @@
 import { Plus, Trash2 } from "lucide-react";
-import type { PptxChapterCorrection, PptxOutlineCorrection, PptxPreview, TextbookOutline } from "./api";
+import type { PptxChapterCorrection, PptxOutlineCorrection, PptxPointCorrection, PptxPreview, TextbookOutline } from "./api";
 
 export function buildPptxOutlineCorrection(outline: TextbookOutline): PptxOutlineCorrection {
   return {
     chapters: outline.chapters.map((chapter) => ({
       title: chapter.title,
       start_slide: chapter.page ?? 0,
+      ...(chapter.learningGoal ? { learning_goal: chapter.learningGoal } : {}),
       points: chapter.points.map((point) => ({
         title: point.title,
         start_slide: point.page ?? 0,
+        ...(point.learningGoal ? { learning_goal: point.learningGoal } : {}),
       })),
     })),
   };
@@ -67,12 +69,21 @@ export function PptxOutlineEditor({ preview, draft, disabled, onChange }: PptxOu
     onChange({ chapters });
   };
 
+  const strategy = preview.structureStrategy === "flash" ? "Flash 智能纲要"
+    : preview.structureStrategy === "pro" ? "Pro 智能纲要"
+    : preview.structureStrategy === "manual" ? "已保存的纲要" : "规则纲要";
+
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-2.5 rounded-xl border border-border bg-surface p-3 disabled:opacity-65">
       <legend className="px-1 text-xs font-semibold text-text-primary">确认 PPT 纲要</legend>
-      <p className="text-xs leading-relaxed text-text-secondary">
-        共 {preview.slideCount} 页。下方页码对应原课件，可调整章节标题和起始页。
+      <p className="text-xs font-medium text-text-primary">
+        {strategy} · {preview.slideCount} 页
+        {preview.notesSlideCount !== undefined && ` · ${preview.notesSlideCount} 页含讲稿`}
       </p>
+      <p className="text-xs leading-relaxed text-text-secondary">
+        可调整章节与知识点的标题、起始页和学习目标。
+      </p>
+      {preview.courseGoal && <p className="text-xs leading-relaxed text-text-secondary">{preview.courseGoal}</p>}
       {preview.hiddenSlides.length > 0 && (
         <p className="break-words text-xs text-text-secondary">隐藏页：{preview.hiddenSlides.join("、")}</p>
       )}
@@ -87,13 +98,14 @@ export function PptxOutlineEditor({ preview, draft, disabled, onChange }: PptxOu
       {draft.chapters.map((chapter, chapterIndex) => (
         <details key={chapterIndex} open={chapterIndex === 0} className="space-y-2 rounded-lg border border-border bg-cream/45 p-2.5">
           <summary className="cursor-pointer break-words text-xs font-medium text-text-primary">
-            第 {chapterIndex + 1} 章 · {chapter.title || "未命名"} · 第 {chapter.start_slide || "—"} 页 · {chapter.points?.length ?? 0} 节
+            {chapter.title || `第 ${chapterIndex + 1} 章`} · {pageRange(chapter.start_slide, (draft.chapters[chapterIndex + 1]?.start_slide ?? preview.slideCount + 1) - 1)} · {chapter.points?.length ?? 0} 个知识点
           </summary>
           <div className="flex items-end gap-1.5">
             <OutlineRow
               label={`第 ${chapterIndex + 1} 章`}
               title={chapter.title}
               page={chapter.start_slide}
+              goal={chapter.learning_goal}
               slideCount={preview.slideCount}
               onChange={(fields) => updateChapter(chapterIndex, { ...chapter, ...fields })}
             />
@@ -112,6 +124,11 @@ export function PptxOutlineEditor({ preview, draft, disabled, onChange }: PptxOu
                 label={`${chapterIndex + 1}.${pointIndex + 1} 节`}
                 title={point.title}
                 page={point.start_slide}
+                goal={point.learning_goal}
+                evidenceRange={pageRange(
+                  pointIndex === 0 ? chapter.start_slide : point.start_slide,
+                  (chapter.points?.[pointIndex + 1]?.start_slide ?? draft.chapters[chapterIndex + 1]?.start_slide ?? preview.slideCount + 1) - 1,
+                )}
                 slideCount={preview.slideCount}
                 onChange={(fields) => updateChapter(chapterIndex, {
                   ...chapter,
@@ -159,12 +176,19 @@ const outlineInputClass = "h-8 w-full min-w-0 rounded-md border border-border bg
 const addButtonClass = "inline-flex h-8 items-center gap-1 rounded-md border border-primary/25 bg-surface px-2 text-xs font-medium text-primary-text hover:bg-primary-light";
 const removeButtonClass = "grid h-8 w-8 shrink-0 place-items-center rounded-md text-text-secondary hover:bg-surface hover:text-error disabled:opacity-35";
 
-function OutlineRow({ label, title, page, slideCount, onChange }: {
+function pageRange(start: number, end: number): string {
+  if (start <= 0 || end < start) return "页码待确认";
+  return start === end ? `第 ${start} 页` : `第 ${start}–${end} 页`;
+}
+
+function OutlineRow({ label, title, page, goal, evidenceRange, slideCount, onChange }: {
   label: string;
   title: string;
   page: number;
+  goal?: string;
+  evidenceRange?: string;
   slideCount: number;
-  onChange: (fields: { title?: string; start_slide?: number }) => void;
+  onChange: (fields: Partial<PptxPointCorrection>) => void;
 }) {
   return (
     <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_5.25rem] items-end gap-2">
@@ -183,6 +207,17 @@ function OutlineRow({ label, title, page, slideCount, onChange }: {
           aria-label={`${label}原课件起始页`}
           value={page || ""}
           onChange={(event) => onChange({ start_slide: event.currentTarget.valueAsNumber || 0 })}
+        />
+      </label>
+      {evidenceRange && <p className="col-span-2 text-xs text-text-secondary">原课件{evidenceRange}</p>}
+      <label className="col-span-2 space-y-1 text-xs text-text-secondary">
+        <span className="block">学习目标</span>
+        <input
+          className={outlineInputClass}
+          aria-label={`${label}学习目标`}
+          maxLength={240}
+          value={goal ?? ""}
+          onChange={(event) => onChange({ learning_goal: event.currentTarget.value || undefined })}
         />
       </label>
     </div>

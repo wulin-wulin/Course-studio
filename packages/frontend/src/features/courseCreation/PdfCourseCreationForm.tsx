@@ -15,6 +15,7 @@ import {
   parseTextbookDocument,
   uploadTextbookDocument,
   type PptxOutlineCorrection,
+  type PptxParseAction,
   type PptxPreview,
   type TextbookDocumentMetadata,
 } from "./api";
@@ -173,30 +174,14 @@ export function PdfCourseCreationForm({
     void processFile(file, existingDocument);
   };
 
-  const confirm = async () => {
+  const updatePptxOutline = async (action: PptxParseAction) => {
     if (!document || requestRef.current) return;
-    if (!pptxOnly) {
-      onReady(document);
-      return;
-    }
-    if (!pptxReview) return;
-    const { draft, preview } = pptxReview;
-    const issue = validatePptxOutline(draft, preview.slideCount);
-    if (issue) {
-      setError(issue);
-      return;
-    }
-    if (!hasPptxChanges) {
-      onReady(document);
-      return;
-    }
-
     const controller = new AbortController();
     requestRef.current = controller;
     setError("");
     setPhase("parsing");
     try {
-      const parsed = await parseTextbookDocument(document.id, document.filename, controller.signal, draft);
+      const parsed = await parseTextbookDocument(document.id, document.filename, controller.signal, action);
       if (controller.signal.aborted) return;
       const [outline, updatedPreview] = await Promise.all([
         fetchTextbookOutline(parsed.id, controller.signal),
@@ -210,13 +195,33 @@ export function PdfCourseCreationForm({
       setPptxReview({ preview: updatedPreview, draft: correction, applied: correction });
     } catch (reason) {
       if (!controller.signal.aborted) {
-        setError(reason instanceof Error ? reason.message : "PPT 纲要保存失败，请重试");
+        setError(reason instanceof Error ? reason.message : "PPT 纲要处理失败，请重试");
       }
     } finally {
       if (requestRef.current === controller) {
         requestRef.current = null;
         setPhase("ready");
       }
+    }
+  };
+
+  const confirm = () => {
+    if (!document || requestRef.current) return;
+    if (!pptxOnly) {
+      onReady(document);
+      return;
+    }
+    if (!pptxReview) return;
+    const { draft, preview } = pptxReview;
+    const issue = validatePptxOutline(draft, preview.slideCount);
+    if (issue) {
+      setError(issue);
+      return;
+    }
+    if (hasPptxChanges) {
+      void updatePptxOutline(draft);
+    } else {
+      onReady(document);
     }
   };
 
@@ -296,7 +301,7 @@ export function PdfCourseCreationForm({
                     ) : (
                       <CheckCircle2 className="h-3.5 w-3.5" />
                     )}
-                    {phaseLabel(phase, acceptedFormat !== "all")}
+                    {pptxOnly && phase === "parsing" ? "正在读取课件并处理 PPT 纲要" : phaseLabel(phase, acceptedFormat !== "all")}
                   </span>
                   <span className="text-text-secondary">{progress}%</span>
                 </div>
@@ -337,6 +342,18 @@ export function PdfCourseCreationForm({
               setPptxReview({ ...pptxReview, draft });
             }}
           />
+        )}
+
+        {phase === "ready" && pptxReview?.preview.structureStrategy === "rules" && !hasPptxChanges && (
+          <button
+            type="button"
+            onClick={() => void updatePptxOutline({ retry_structure: true })}
+            disabled={disabled}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-primary/25 bg-surface px-3 text-xs font-semibold text-primary-text hover:bg-primary-light disabled:opacity-50"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            重新智能识别
+          </button>
         )}
 
         {visibleError && (

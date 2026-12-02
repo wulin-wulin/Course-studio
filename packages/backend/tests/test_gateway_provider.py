@@ -41,6 +41,21 @@ class GatewayProviderCompatibilityTest(unittest.TestCase):
 
         self.assertEqual(payload["temperature"], 0.4)
 
+    def test_pro_outline_requests_structured_json_without_reasoning_tokens(self) -> None:
+        provider = GatewayProvider("https://api.deepseek.com", "test-key", ["deepseek-v4-pro"])
+        request = AIRequest(
+            system_prompt="Return JSON",
+            messages=[],
+            model="deepseek-v4-pro",
+            enable_thinking=False,
+            json_output=True,
+        )
+
+        payload = provider._completion_kwargs(request, [])
+
+        self.assertEqual(payload["response_format"], {"type": "json_object"})
+        self.assertEqual(payload["extra_body"], {"thinking": {"type": "disabled"}})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { createHash } from 'node:crypto';
 import {
   lstatSync,
   readFileSync,
@@ -383,15 +384,22 @@ function loadTextbookEvidenceContext(workspace, manifest) {
     '教材 Markdown 正文',
   );
 
+  const teachingContext = loadPptxTeachingContext(workspace, binding, documentId);
   const anchors = new Map();
+  const learningGoals = new Map();
+  const chapterGoals = new Map();
   for (const chapter of Array.isArray(outline.chapters) ? outline.chapters : []) {
+    const chapterGoal = teachingContext?.chapter_goals[chapter?.id];
     for (const point of Array.isArray(chapter?.points) ? chapter.points : []) {
-      if (
-        isRecord(point)
-        && typeof point.id === 'string'
-        && typeof point.anchor_point_id === 'string'
-      ) {
+      if (!isRecord(point) || typeof point.id !== 'string') continue;
+      if (typeof point.anchor_point_id === 'string') {
         anchors.set(point.id, point.anchor_point_id);
+      }
+      if (typeof point.learning_goal === 'string' && point.learning_goal.trim()) {
+        learningGoals.set(point.id, point.learning_goal.trim());
+      }
+      if (typeof chapterGoal === 'string' && chapterGoal.trim()) {
+        chapterGoals.set(point.id, chapterGoal.trim());
       }
     }
   }
@@ -405,11 +413,41 @@ function loadTextbookEvidenceContext(workspace, manifest) {
     documentId,
     markdownPath,
     anchors,
+    learningGoals,
+    chapterGoals,
+    teachingContext,
     evidenceById,
     usesTextbookContentV2: (
       manifest.generation.contentContract === TEXTBOOK_CONTENT_SCHEMA
     ),
   };
+}
+
+function loadPptxTeachingContext(workspace, binding, documentId) {
+  const path = binding.input_teaching_context_path;
+  const digest = binding.teaching_context_sha256;
+  if (path === undefined && digest === undefined) return null;
+  const expected = `textbook-input/${documentId}/teaching-context.json`;
+  if (path !== expected || typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest)) {
+    fail('PPT 教学上下文路径或摘要与教材绑定不一致');
+  }
+  const target = join(workspace.sessionRoot, ...expected.split('/'));
+  assertRegularFile(workspace, target, 'PPT 教学上下文');
+  const content = readFileSync(target);
+  if (createHash('sha256').update(content).digest('hex') !== digest) {
+    fail('PPT 教学上下文摘要与教材绑定不一致');
+  }
+  let context;
+  try {
+    context = JSON.parse(content.toString('utf8'));
+  } catch {
+    fail('PPT 教学上下文不是有效 JSON');
+  }
+  if (!isRecord(context) || context.schema_version !== 'pptx-teaching-context/1.0'
+      || context.document_id !== documentId || !isRecord(context.chapter_goals)) {
+    fail('PPT 教学上下文格式无效');
+  }
+  return context;
 }
 
 function buildPointEvidence(context, pointId) {
@@ -442,6 +480,19 @@ function buildPointEvidence(context, pointId) {
   });
 
   const result = { origin: evidence.origin };
+  const learningGoal = context.learningGoals?.get(pointId);
+  if (learningGoal) result.learningGoal = learningGoal;
+  if (context.teachingContext) {
+    const { course_goal: courseGoal, throughline } = context.teachingContext;
+    const chapterGoal = context.chapterGoals.get(pointId);
+    if (courseGoal || throughline || chapterGoal) {
+      result.teachingContext = {
+        ...(courseGoal ? { courseGoal } : {}),
+        ...(throughline ? { throughline } : {}),
+        ...(chapterGoal ? { chapterGoal } : {}),
+      };
+    }
+  }
   if (context.curriculumGuided) {
     result.coverage = evidence.coverage;
     const planned = context.planById.get(pointId);

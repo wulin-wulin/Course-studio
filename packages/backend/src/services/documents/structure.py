@@ -150,7 +150,7 @@ def assert_textbook_source_unchanged(
         _assert_optional_source_fields(
             source_chapter,
             workflow_chapter,
-            ("number", "page"),
+            ("number", "page", "learning_goal"),
             f"章节 {source_chapter_id}",
         )
 
@@ -194,7 +194,7 @@ def assert_textbook_source_unchanged(
                 _assert_optional_source_fields(
                     expected_source,
                     point,
-                    ("number", "page", "source_refs"),
+                    ("number", "page", "source_refs", "learning_goal"),
                     f"知识点 {point_id}",
                 )
                 source_cursor += 1

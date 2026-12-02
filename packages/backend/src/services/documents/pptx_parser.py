@@ -1,23 +1,31 @@
-"""Read native text and tables from a bounded, static PowerPoint package."""
+"""Read native slide text, tables and speaker notes from a PowerPoint package."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 import posixpath
 import re
 import struct
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
 from .markdown_parser import build_markdown_artifacts
+from .pptx_structure import PPTX_PRO_MODEL
 from .store import (
+    PPTX_LEARNING_GOAL_MAX_CHARS,
     PPTX_PARSER_NAME,
+    PPTX_PROCESSING_VERSION,
+    PPTX_THROUGHLINE_MAX_CHARS,
     DocumentParseError,
     DocumentTooLargeError,
     DocumentUnsupportedMediaTypeError,
 )
+
+if TYPE_CHECKING:
+    from .pptx_structure import PptxStructurePlan
 
 
 _PRESENTATION = {
@@ -60,6 +68,14 @@ _TEACHING_SIGNPOST = re.compile(
 )
 _CONTINUED = re.compile(r"\s*[(（]?(?:续|continued)[）)]?\s*$", re.IGNORECASE)
 _SPACE = re.compile(r"\s+")
+_EMPTY_NOTES = {
+    "click to add notes",
+    "click to edit master text styles",
+    "单击此处添加备注",
+    "单击添加备注",
+    "点击添加备注",
+    "单击此处编辑母版文本样式",
+}
 
 
 @dataclass(frozen=True)
@@ -70,6 +86,14 @@ class Slide:
     hidden: bool
     text_length: int
     lecture: tuple[str, str] | None = None
+    notes: tuple[str, ...] = ()
+
+
+class ChapterPlanner(Protocol):
+    def __call__(
+        self, title: str, slides: tuple[Slide, ...], proposed_chapters: list[dict[str, Any]],
+        *, preserve_chapters: bool,
+    ) -> PptxStructurePlan: ...
 
 
 def _namespace(tag: str) -> str:
@@ -103,6 +127,7 @@ class Package:
         self.archive = archive
         self.members = {}
         self.bytes_read = 0
+        self.notes_owners: dict[str, int] = {}
         members = archive.infolist()
         if len(members) > _MAX_ARCHIVE_ENTRIES:
             raise DocumentTooLargeError("PPTX 压缩目录超过解析上限")
@@ -287,6 +312,77 @@ def _read_slide(root: ET.Element, number: int) -> Slide:
     return Slide(number, title or fallback_title, tuple(blocks), False, text_length, lecture)
 
 
+def _notes_relationships(
+    package: Package, source_part: str, relationship_kind: str, label: str,
+) -> list[str]:
+    source_path = PurePosixPath(source_part)
+    rels_part = str(source_path.parent / "_rels" / f"{source_path.name}.rels")
+    if rels_part not in package.members:
+        return []
+    relationships = package.xml(rels_part)
+    types = {f"{root}/{relationship_kind}" for root in _RELATIONSHIPS}
+    parts = []
+    for relation in relationships.findall(f"{_PACKAGE_RELS}Relationship"):
+        if relation.get("Type") not in types:
+            continue
+        target = relation.get("Target", "")
+        if (
+            relation.get("TargetMode", "Internal") != "Internal"
+            or not target or target.startswith("//")
+            or any(char in target for char in "\\:?#%")
+        ):
+            raise DocumentParseError(f"{label}指向不受支持的路径")
+        # OPC relationships between slides and notes often use ../.
+        # Normalize once and keep the resolved part inside the ZIP.
+        resolved = target[1:] if target.startswith("/") else str(source_path.parent / target)
+        part = posixpath.normpath(resolved)
+        if part in {".", ".."} or part.startswith(("../", "/")):
+            raise DocumentParseError(f"{label}超出演示文稿")
+        parts.append(part)
+    return parts
+
+
+def _read_notes(package: Package, slide_part: str, number: int, *, hidden: bool) -> tuple[str, ...]:
+    label = f"PPTX 第 {number} 页的讲稿备注关系"
+    parts = _notes_relationships(package, slide_part, "notesSlide", label)
+    if not parts:
+        return ()
+    if len(parts) != 1:
+        raise DocumentParseError(f"{label}包含重复项")
+    part = parts[0]
+    previous_owner = package.notes_owners.setdefault(part, number)
+    if previous_owner != number:
+        raise DocumentParseError(f"{label}与第 {previous_owner} 页指向同一个讲稿备注部件")
+    if hidden:
+        return ()
+    owners = _notes_relationships(package, part, "slide", f"{label}的逆向引用")
+    if owners and owners != [slide_part]:
+        raise DocumentParseError(f"{label}的逆向引用与原幻灯片不一致")
+    root = package.xml(part)
+    namespace = _namespace(root.tag)
+    p = f"{{{namespace}}}"
+    if namespace not in _PRESENTATION or root.tag != f"{p}notes":
+        raise DocumentParseError(f"PPTX 第 {number} 页的讲稿备注部件无效")
+
+    notes = []
+    for shape in root.findall(f"{p}cSld/{p}spTree/{p}sp"):
+        placeholder = shape.find(f"{p}nvSpPr/{p}nvPr/{p}ph")
+        if placeholder is None or placeholder.get("type") != "body":
+            continue
+        properties = shape.find(f"{p}nvSpPr/{p}cNvPr")
+        if properties is not None and properties.get("hidden", "0").lower() in {"1", "true", "on"}:
+            continue
+        body = shape.find(f"{p}txBody")
+        if body is None:
+            continue
+        for drawing in _DRAWING:
+            paragraphs = _paragraphs(body, f"{{{drawing}}}")
+            if paragraphs:
+                notes.extend(_literal(line) for line in paragraphs if line.casefold() not in _EMPTY_NOTES)
+                break
+    return tuple(notes)
+
+
 def _slide_parts(package: Package) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     presentation = package.xml(_PRESENTATION_PART)
     namespace = _namespace(presentation.tag)
@@ -340,7 +436,7 @@ def _slide_parts(package: Package) -> tuple[list[tuple[str, str]], list[tuple[st
 
 
 def _visible(slides: list[Slide]) -> list[Slide]:
-    return [slide for slide in slides if not slide.hidden and (slide.title or slide.blocks)]
+    return [slide for slide in slides if not slide.hidden and (slide.title or slide.blocks or slide.notes)]
 
 
 def _auto_chapters(
@@ -437,7 +533,7 @@ def _auto_points(slides: list[Slide], chapter: dict[str, Any]) -> tuple[list[dic
 
 def _with_points(slides: list[Slide], chapters: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
     starts = [chapter["start_slide"] for chapter in chapters]
-    if starts[0] != 1 or starts != sorted(set(starts)) or starts[-1] > len(slides):
+    if not starts or starts[0] != 1 or starts != sorted(set(starts)) or starts[-1] > len(slides):
         raise DocumentParseError("首章必须从第 1 页开始，章节页码须严格递增且在幻灯片范围内")
     result = []
     inferred = False
@@ -483,7 +579,7 @@ def _markdown(
         if slide.number in by_point:
             chapter_number, number, point = by_point[slide.number]
             heading(3, f"{chapter_number}.{number} {point['title']}", slide.number)
-        if not slide.hidden and (slide.title or slide.blocks):
+        if not slide.hidden and (slide.title or slide.blocks or slide.notes):
             label = f"幻灯片 {slide.number}"
             if slide.title:
                 label += f" · {slide.title}"
@@ -491,16 +587,45 @@ def _markdown(
             for block in slide.blocks:
                 lines.extend(block.splitlines())
                 lines.append("")
+            if slide.notes:
+                heading(5, "讲稿备注", slide.number)
+                for paragraph in slide.notes:
+                    lines.extend([paragraph, ""])
     markdown = "\n".join(lines).rstrip() + "\n"
     if len(markdown) > _MAX_MARKDOWN_CHARACTERS:
         raise DocumentTooLargeError("PPTX 提取后的正文过长，请拆分幻灯片后重试")
     return markdown, pages
 
 
+def _normalize_chapters(chapters: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {**chapter, "title": _clean(chapter["title"]),
+         "points": [{**point, "title": _clean(point["title"])} for point in chapter.get("points", [])]}
+        for chapter in chapters
+    ]
+
+
+def _attach_learning_goals(outline: dict[str, Any], chapters: list[dict[str, Any]]) -> None:
+    def copy_goal(source: dict[str, Any], target: dict[str, Any]) -> None:
+        if source["start_slide"] != target["page"]:
+            raise DocumentParseError("PPTX 学习目标与已解析的页码不一致")
+        goal = source.get("learning_goal")
+        if isinstance(goal, str) and (cleaned := _clean(goal)):
+            target["learning_goal"] = cleaned[:PPTX_LEARNING_GOAL_MAX_CHARS]
+
+    for source_chapter, target_chapter in zip(chapters, outline["chapters"], strict=True):
+        copy_goal(source_chapter, target_chapter)
+        for source_point, target_point in zip(source_chapter["points"], target_chapter["points"], strict=True):
+            copy_goal(source_point, target_point)
+
+
 def parse_pptx_document(
     path: Path, *, document_id: str, filename: str, sha256: str,
     scan_pages: int, executable: str, timeout_seconds: float,
     chapters: list[dict[str, Any]] | None = None,
+    course_goal: str | None = None,
+    throughline: str | None = None,
+    chapter_planner: ChapterPlanner | None = None,
 ) -> dict[str, Any]:
     del scan_pages, executable, timeout_seconds
     try:
@@ -513,7 +638,8 @@ def parse_pptx_document(
             markdown_size = 0
             for i, (_, part) in enumerate(parts, 1):
                 slide = _read_slide(package.xml(part), i)
-                markdown_size += sum(len(block) + 2 for block in slide.blocks)
+                slide = replace(slide, notes=_read_notes(package, part, i, hidden=slide.hidden))
+                markdown_size += sum(len(block) + 2 for block in (*slide.blocks, *slide.notes))
                 if markdown_size > _MAX_MARKDOWN_CHARACTERS:
                     raise DocumentTooLargeError("PPTX 提取后的正文过长，请拆分幻灯片后重试")
                 slides.append(slide)
@@ -521,35 +647,66 @@ def parse_pptx_document(
         if isinstance(exc, (DocumentParseError, DocumentTooLargeError)):
             raise
         raise DocumentParseError("无法读取 PPTX 演示文稿或幻灯片内容") from exc
-    if not any(slide.blocks for slide in slides):
-        raise DocumentParseError("PPTX 没有可提取的可见正文（可能是纯图片课件），请先 OCR 或使用支持 OCR 的 PDF 导入")
+    if not any(slide.blocks or slide.notes for slide in slides):
+        raise DocumentParseError("PPTX 没有可提取的可见正文或讲稿备注，请先 OCR 或使用支持 OCR 的 PDF 导入")
     title = _clean(Path(filename).stem)[:_MAX_TITLE_CHARACTERS] or "演示文稿"
     slide_by_id = {identifier: i for i, (identifier, _) in enumerate(parts, 1)}
     section_starts = sorted({slide_by_id[key]: name for key, name in sections if key in slide_by_id}.items())
-    selected, warnings = (chapters, []) if chapters else _auto_chapters(slides, section_starts, title)
-    selected = [
-        {**chapter, "title": _clean(chapter["title"]),
-         "points": [{**point, "title": _clean(point["title"])} for point in chapter.get("points", [])]}
-        for chapter in selected
-    ]
-    selected, inferred = _with_points(slides, selected)
+    selected, warnings = (chapters, []) if chapters is not None else _auto_chapters(slides, section_starts, title)
+    preserve_chapters = (
+        len(section_starts) >= 2
+        and len(section_starts) == len(selected)
+        and len({name for _, name in section_starts}) == len(section_starts)
+    )
+    selected, inferred = _with_points(slides, _normalize_chapters(selected))
+    learning_chapters = selected
+    model = None
+    strategy = "manual" if chapters is not None else "rules"
+    if chapters is None and chapter_planner is not None:
+        plan = chapter_planner(title, tuple(slides), deepcopy(selected), preserve_chapters=preserve_chapters)
+        if plan.model:
+            warnings = list(plan.warnings)
+            selected, inferred = _with_points(slides, _normalize_chapters(plan.chapters))
+            learning_chapters = plan.details["chapters"] if plan.details else selected
+            model = plan.model
+            strategy = "pro" if model == PPTX_PRO_MODEL else "flash"
+            if plan.details:
+                course_goal = course_goal or plan.details.get("course_goal")
+                throughline = throughline or plan.details.get("throughline")
+        else:
+            warnings.extend(plan.warnings)
     markdown, pages = _markdown(title, slides, selected)
     outline, material = build_markdown_artifacts(
         markdown, document_id=document_id, filename=filename, sha256=sha256,
         parser_name=PPTX_PARSER_NAME, heading_pages=pages, page_count=len(slides),
     )
+    _attach_learning_goals(outline, learning_chapters)
     hidden = [slide.number for slide in slides if slide.hidden]
     low_text = [slide.number for slide in slides if not slide.hidden and slide.text_length < _LOW_TEXT_CHARACTERS]
+    note_count = sum(bool(slide.notes) for slide in slides)
     if inferred:
         warnings.append("部分章节没有编号小节，已按可读标题和页序提议知识点，请核对范围。")
     if hidden:
         warnings.append("已跳过隐藏幻灯片，页码保留原 PPTX 顺序。")
     if low_text:
-        warnings.append("部分幻灯片可提取文字较少，请核对图示或截图中的信息是否需要补充。")
+        warnings.append(
+            "部分幻灯片页面本身可提取文字较少（不计讲稿备注），请核对图示或截图中的信息是否需要补充。"
+            if note_count else "部分幻灯片可提取文字较少，请核对图示或截图中的信息是否需要补充。"
+        )
+    preview = {
+        "slide_count": len(slides), "hidden_slides": hidden,
+        "low_text_slides": low_text, "warnings": warnings,
+        "processing_version": PPTX_PROCESSING_VERSION,
+        "notes_slide_count": note_count,
+        "structure_strategy": strategy,
+    }
+    if model:
+        preview["structure_model"] = model
+    if isinstance(course_goal, str) and (cleaned_goal := _clean(course_goal)):
+        preview["course_goal"] = cleaned_goal[:PPTX_LEARNING_GOAL_MAX_CHARS]
+    if isinstance(throughline, str) and (cleaned_throughline := _clean(throughline)):
+        preview["throughline"] = cleaned_throughline[:PPTX_THROUGHLINE_MAX_CHARS]
     return {
         "outline": outline, "material": material, "markdown": markdown,
-        "pptx_preview": {
-            "slide_count": len(slides), "hidden_slides": hidden,
-            "low_text_slides": low_text, "warnings": warnings,
-        },
+        "pptx_preview": preview,
     }

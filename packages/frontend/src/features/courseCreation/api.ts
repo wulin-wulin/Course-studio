@@ -36,6 +36,7 @@ export type TextbookOutlinePoint = {
   title: string;
   order?: number;
   page?: number;
+  learningGoal?: string;
 };
 
 export type TextbookOutlineChapter = {
@@ -43,6 +44,7 @@ export type TextbookOutlineChapter = {
   title: string;
   order?: number;
   page?: number;
+  learningGoal?: string;
   points: TextbookOutlinePoint[];
 };
 
@@ -51,19 +53,24 @@ export type TextbookOutline = {
   chapters: TextbookOutlineChapter[];
 };
 
-export type PptxChapterCorrection = {
+export type PptxPointCorrection = {
   title: string;
   start_slide: number;
-  points?: { title: string; start_slide: number }[];
+  learning_goal?: string;
 };
 
+export type PptxChapterCorrection = PptxPointCorrection & { points?: PptxPointCorrection[] };
 export type PptxOutlineCorrection = { chapters: PptxChapterCorrection[] };
+export type PptxParseAction = PptxOutlineCorrection | { retry_structure: true };
 
 export type PptxPreview = {
   slideCount: number;
   hiddenSlides: number[];
   lowTextSlides: number[];
   warnings: string[];
+  notesSlideCount?: number;
+  structureStrategy?: "flash" | "pro" | "rules" | "manual";
+  courseGoal?: string;
 };
 
 export class DocumentApiError extends Error {
@@ -98,16 +105,16 @@ export async function parseTextbookDocument(
   documentId: string,
   fallbackFilename = "",
   signal?: AbortSignal,
-  correction?: PptxOutlineCorrection,
+  action?: PptxParseAction,
 ): Promise<TextbookDocumentMetadata> {
   const response = await fetch(
     `/api/documents/${encodeURIComponent(documentId)}/parse`,
     {
       method: "POST",
       signal,
-      ...(correction && {
+      ...(action && {
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(correction),
+        body: JSON.stringify(action),
       }),
     },
   );
@@ -158,6 +165,8 @@ export async function fetchPptxPreview(
     throw new DocumentApiError("PPT 课件预览缺少有效页数");
   }
   const slideCount = payload.slide_count;
+  const strategy = payload.structure_strategy;
+  const notes = payload.notes_slide_count;
   const readSlides = (values: unknown): number[] => {
     if (!Array.isArray(values)) return [];
     return values.filter((value) => isPositiveInteger(value) && value <= slideCount);
@@ -166,6 +175,9 @@ export async function fetchPptxPreview(
     slideCount,
     hiddenSlides: readSlides(payload.hidden_slides),
     lowTextSlides: readSlides(payload.low_text_slides),
+    ...(typeof notes === "number" && Number.isInteger(notes) && notes >= 0 && notes <= slideCount ? { notesSlideCount: notes } : {}),
+    ...(strategy === "flash" || strategy === "pro" || strategy === "rules" || strategy === "manual" ? { structureStrategy: strategy } : {}),
+    ...optionalString("courseGoal", payload.course_goal),
     warnings: Array.isArray(payload.warnings)
       ? payload.warnings.filter((value): value is string => typeof value === "string" && Boolean(value.trim()))
       : [],
@@ -363,6 +375,7 @@ function parseTextbookOutline(payload: unknown): TextbookOutline {
         title: pointTitle,
         ...optionalNumber("order", point.order),
         ...(isPositiveInteger(point.page) ? { page: point.page } : {}),
+        ...optionalString("learningGoal", point.learning_goal),
       };
     });
     return {
@@ -370,6 +383,7 @@ function parseTextbookOutline(payload: unknown): TextbookOutline {
       title,
       ...optionalNumber("order", chapter.order),
       ...(isPositiveInteger(chapter.page) ? { page: chapter.page } : {}),
+      ...optionalString("learningGoal", chapter.learning_goal),
       points,
     };
   });

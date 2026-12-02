@@ -89,6 +89,10 @@ class GatewayProvider(AbstractAIProvider):
         is_moonshot = hostname == "moonshot.cn" or hostname.endswith(".moonshot.cn")
         if request.temperature > 0 and not is_moonshot:
             kwargs["temperature"] = request.temperature
+        if request.json_output:
+            kwargs["response_format"] = {"type": "json_object"}
+            if hostname == "api.deepseek.com" and request.model == "deepseek-v4-pro" and not request.enable_thinking:
+                kwargs["extra_body"] = {**kwargs.get("extra_body", {}), "thinking": {"type": "disabled"}}
         return kwargs
 
     def _build_messages(self, request: AIRequest) -> list[dict]:

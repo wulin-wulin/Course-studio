@@ -1129,6 +1129,7 @@ export function AgentPanel({ onCollapse, onOpenReview }: AgentPanelProps) {
     textbookDocumentId?: string;
     curriculumDocumentId?: string;
     sourceMode?: "textbook-curriculum";
+    modelOverride?: string;
   }) => {
     if (
       !courseCreationSetupOpen ||
@@ -1161,6 +1162,7 @@ export function AgentPanel({ onCollapse, onOpenReview }: AgentPanelProps) {
       textbookDocumentId: request.textbookDocumentId,
       curriculumDocumentId: request.curriculumDocumentId,
       sourceMode: request.sourceMode,
+      modelOverride: request.modelOverride,
     });
   }, [
     courseCreationSetupOpen,
@@ -1198,6 +1200,7 @@ export function AgentPanel({ onCollapse, onOpenReview }: AgentPanelProps) {
       message: request.message,
       displayContent: request.displayContent,
       textbookDocumentId: request.documentId,
+      modelOverride: request.modelOverride,
     });
   }, [launchCourseCreation, textbookUploadFormat]);
 

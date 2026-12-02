@@ -10,11 +10,11 @@ store.
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated, Any, Callable, TypeVar
+from typing import Annotated, Any, Callable, Literal, TypeVar
 
 from fastapi import APIRouter, HTTPException, UploadFile, status
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from ..config import settings
 from ..services.documents import (
@@ -32,12 +32,13 @@ from ..services.documents import (
 from ..services.documents.local_parser import parse_pdf_outline
 from ..services.documents.markdown_parser import parse_markdown_document
 from ..services.documents.mineru_parser import parse_mineru_pdf
-from ..services.documents.store import PPTX_MEDIA_TYPE
+from ..services.documents.store import PPTX_LEARNING_GOAL_MAX_CHARS, PPTX_MEDIA_TYPE
 
 
 router = APIRouter()
 T = TypeVar("T")
 SlideTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+LearningGoal = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=PPTX_LEARNING_GOAL_MAX_CHARS)]
 SlideNumber = Annotated[int, Field(strict=True, ge=1)]
 
 
@@ -46,6 +47,7 @@ class SlidePoint(BaseModel):
 
     title: SlideTitle
     start_slide: SlideNumber
+    learning_goal: LearningGoal | None = None
 
 
 class SlideChapter(SlidePoint):
@@ -55,7 +57,17 @@ class SlideChapter(SlidePoint):
 class DocumentParseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    chapters: list[SlideChapter] = Field(min_length=1, max_length=600)
+    chapters: list[SlideChapter] | None = Field(default=None, min_length=1, max_length=600)
+    retry_structure: bool = Field(default=False, strict=True)
+    structure_model: Literal["deepseek-v4-flash", "deepseek-v4-pro"] | None = None
+
+    @model_validator(mode="after")
+    def check_action(self) -> DocumentParseRequest:
+        if self.chapters is not None and (self.retry_structure or self.structure_model is not None):
+            raise ValueError("保存 PPT 纲要时不能同时发起模型编排")
+        if self.chapters is None and not self.retry_structure and self.structure_model is None:
+            raise ValueError("请选择保存 PPT 纲要或发起模型编排")
+        return self
 
 
 async def _run(operation: Callable[..., T], *args: Any, **kwargs: Any) -> T:
@@ -124,8 +136,8 @@ def _parse_selected_document(document_id: str, request: DocumentParseRequest | N
     store = get_document_store()
     document = store.get(document_id)
     if document["content_type"] == PPTX_MEDIA_TYPE:
-        chapters = request.model_dump(exclude_defaults=True)["chapters"] if request else None
-        return store.parse_pptx(document_id, chapters)
+        options = request.model_dump(exclude_defaults=True) if request else {}
+        return store.parse_pptx(document_id, **options)
     if request is not None:
         raise DocumentValidationError("仅 PPTX 文档支持幻灯片结构编辑")
     if document.get("content_type") == "text/markdown":

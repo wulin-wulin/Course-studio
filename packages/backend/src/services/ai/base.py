@@ -21,6 +21,7 @@ class AIRequest:
     temperature: float = 0.0
     images: list[bytes] | None = None
     reasoning_effort: str = "low"
+    json_output: bool = False
 
 
 _DATA_URL_RE = re.compile(

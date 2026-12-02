@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -277,6 +278,40 @@ test('教材 v2 任务包按 pointEvidence 顺序注入 ref 证据且不含哈�
   );
   const serialized = readText(session.tasksRoot, 'content/terminal-condition.json');
   assert.doesNotMatch(serialized, /excerptSha256|materialId/);
+});
+
+test('PPTX 任务包从带摘要的只读上下文取得课程主线、章节与知识点目标', (t) => {
+  const session = createWorkerSession(t);
+  writePlaceholders(session.contentRoot, POINT_IDS);
+  configureTextbookSession(session);
+  const outline = readJson(session.courseRoot, 'textbook-outline.json');
+  outline.chapters[0].points[0].learning_goal = '从输入推导状态转换';
+  writeJson(session.courseRoot, 'textbook-outline.json', outline);
+  const binding = readJson(session.sessionRoot, 'textbook-binding.json');
+  const contextPath = `textbook-input/${DOCUMENT_ID}/teaching-context.json`;
+  const context = {
+    schema_version: 'pptx-teaching-context/1.0',
+    document_id: DOCUMENT_ID,
+    chapter_goals: { 'chapter-1': '用状态图检查转换' },
+    course_goal: '设计和检验一个状态机',
+    throughline: '由输入定义出发，再验证状态转换和退出条件。',
+  };
+  writeJson(session.sessionRoot, contextPath, context);
+  binding.input_teaching_context_path = contextPath;
+  binding.teaching_context_sha256 = createHash('sha256')
+    .update(readText(session.sessionRoot, contextPath)).digest('hex');
+  writeJson(session.sessionRoot, 'textbook-binding.json', binding);
+
+  prepareContent(session);
+  const first = readJson(session.tasksRoot, 'content/input-state.json');
+  assert.equal(first.evidence.learningGoal, '从输入推导状态转换');
+  assert.deepEqual(first.evidence.teachingContext, {
+    courseGoal: context.course_goal,
+    throughline: context.throughline,
+    chapterGoal: context.chapter_goals['chapter-1'],
+  });
+  writeJson(session.sessionRoot, contextPath, { ...context, throughline: '改动了已确认的主线' });
+  assert.throws(() => prepareContent(session), /PPT 教学上下文摘要/);
 });
 
 test('培养方案辅助任务从 guided binding 读取教材且允许 gap 空 spans', (t) => {

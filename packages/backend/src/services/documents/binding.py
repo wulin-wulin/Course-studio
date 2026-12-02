@@ -14,7 +14,9 @@ import uuid
 from typing import Any
 
 from .store import (
+    PPTX_LEARNING_GOAL_MAX_CHARS,
     PPTX_MEDIA_TYPE,
+    PPTX_THROUGHLINE_MAX_CHARS,
     DocumentError,
     DocumentNotFoundError,
     DocumentNotReadyError,
@@ -27,8 +29,10 @@ from .structure import (
 
 
 BINDING_SCHEMA = "textbook-binding/1.0"
+_TEACHING_CONTEXT_SCHEMA = "pptx-teaching-context/1.0"
 _ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _DOCUMENT_ID_RE = re.compile(r"^doc-[0-9a-f]{24}(?:-[0-9a-f]{8})?$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 class TextbookBindingError(DocumentError):
@@ -47,6 +51,8 @@ class TextbookBinding:
     point_count: int
     input_material_path: str | None = None
     input_markdown_path: str | None = None
+    input_teaching_context_path: str | None = None
+    teaching_context_sha256: str | None = None
 
     def prompt_context(self) -> str:
         material_context = ""
@@ -62,6 +68,11 @@ class TextbookBinding:
                 "source span 和模型补充；教材块写任务包 ref，由 finalize-point-drafts 展开；"
                 "模型块用 basedOnBlockIds 引用前面的教材上下文，"
                 "不得在 point 顶层重复写 sourceSpans/modelEnriched。\n"
+            )
+        if self.input_teaching_context_path:
+            material_context += (
+                f"只读 PPT 教学上下文：{self.input_teaching_context_path}。"
+                "用于安排课程的主线和讲次衔接；陈述事实时仍以对应正文和讲稿为依据。\n"
             )
         return (
             "教材模式已由后端绑定。\n"
@@ -278,6 +289,15 @@ def _binding_from_json(value: dict[str, Any]) -> TextbookBinding:
     }
     if value.get("schema_version") != BINDING_SCHEMA or not required.issubset(value):
         raise TextbookBindingError("教材绑定记录格式无效")
+    teaching_path = value.get("input_teaching_context_path")
+    teaching_digest = value.get("teaching_context_sha256")
+    if teaching_path is not None or teaching_digest is not None:
+        if (
+            teaching_path != f"textbook-input/{value['document_id']}/teaching-context.json"
+            or not isinstance(teaching_digest, str)
+            or not _SHA256_RE.fullmatch(teaching_digest)
+        ):
+            raise TextbookBindingError("PPT 教学上下文绑定无效")
     try:
         return TextbookBinding(
             document_id=str(value["document_id"]),
@@ -298,9 +318,31 @@ def _binding_from_json(value: dict[str, Any]) -> TextbookBinding:
                 if value.get("input_markdown_path")
                 else None
             ),
+            input_teaching_context_path=teaching_path,
+            teaching_context_sha256=teaching_digest,
         )
     except (TypeError, ValueError) as exc:
         raise TextbookBindingError("教材绑定记录字段无效") from exc
+
+
+def _pptx_teaching_context(preview: dict[str, Any], outline: dict[str, Any]) -> dict[str, Any] | None:
+    context = {}
+    for key, maximum in (("course_goal", PPTX_LEARNING_GOAL_MAX_CHARS), ("throughline", PPTX_THROUGHLINE_MAX_CHARS)):
+        value = preview.get(key)
+        if isinstance(value, str) and 1 <= len(value.strip()) <= maximum:
+            context[key] = value.strip()
+    chapter_goals = {
+        chapter["id"]: chapter["learning_goal"]
+        for chapter in outline["chapters"] if "learning_goal" in chapter
+    }
+    if not context and not chapter_goals:
+        return None
+    return {
+        "schema_version": _TEACHING_CONTEXT_SCHEMA,
+        "document_id": outline["document_id"],
+        "chapter_goals": chapter_goals,
+        **context,
+    }
 
 
 def bind_textbook_workspace(
@@ -372,6 +414,23 @@ def bind_textbook_workspace(
     markdown_relative = (
         f"textbook-input/{resolved_document_id}/full.md" if markdown is not None else None
     )
+    teaching_bytes = None
+    teaching_relative = None
+    teaching_digest = None
+    if metadata.get("content_type") == PPTX_MEDIA_TYPE and (existing is None or existing.input_teaching_context_path):
+        try:
+            preview = store.get_pptx_preview(resolved_document_id)
+        except DocumentNotFoundError:
+            preview = {}
+        teaching_context = _pptx_teaching_context(preview, normalized)
+        if teaching_context is not None:
+            teaching_bytes = _json_bytes(teaching_context)
+            teaching_relative = f"textbook-input/{resolved_document_id}/teaching-context.json"
+            teaching_digest = hashlib.sha256(teaching_bytes).hexdigest()
+    if existing is not None and (
+        existing.input_teaching_context_path != teaching_relative or existing.teaching_context_sha256 != teaching_digest
+    ):
+        raise TextbookBindingError("会话中的 PPT 教学上下文与文档不一致")
     binding = TextbookBinding(
         document_id=resolved_document_id,
         course_id=course_id,
@@ -383,6 +442,8 @@ def bind_textbook_workspace(
         point_count=point_count,
         input_material_path=material_relative,
         input_markdown_path=markdown_relative,
+        input_teaching_context_path=teaching_relative,
+        teaching_context_sha256=teaching_digest,
     )
 
     input_outline_path = _safe_child(session_root, *input_relative.split("/"))
@@ -403,6 +464,9 @@ def bind_textbook_workspace(
         binding_payload["input_material_path"] = binding.input_material_path
     if binding.input_markdown_path:
         binding_payload["input_markdown_path"] = binding.input_markdown_path
+    if teaching_relative and teaching_digest:
+        binding_payload["input_teaching_context_path"] = teaching_relative
+        binding_payload["teaching_context_sha256"] = teaching_digest
 
     # The input copy is immutable for the session. The pipeline sidecar is
     # written only on first bind, allowing the LLM to add audited extension
@@ -455,5 +519,14 @@ def bind_textbook_workspace(
             if existing is not None:
                 raise TextbookBindingError("已绑定教材缺少不可变 Markdown")
             _write_bytes_atomic(markdown_path, markdown_bytes)
+    if teaching_bytes is not None and teaching_relative is not None:
+        teaching_path = _safe_child(session_root, *teaching_relative.split("/"))
+        if teaching_path.exists():
+            if not teaching_path.is_file() or teaching_path.read_bytes() != teaching_bytes:
+                raise TextbookBindingError("会话中的 PPT 教学上下文文件与文档不一致")
+        elif existing is not None:
+            raise TextbookBindingError("已绑定教材缺少不可变 PPT 教学上下文")
+        else:
+            _write_bytes_atomic(teaching_path, teaching_bytes)
     _write_json_atomic(binding_path, binding_payload)
     return binding
