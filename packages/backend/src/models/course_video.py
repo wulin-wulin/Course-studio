@@ -33,6 +33,7 @@ class CourseVideoClip(BaseModel):
     pointId: VideoDataId
     videoId: VideoDataId
     title: str = Field(min_length=1)
+    summary: str | None = Field(default=None, min_length=1)
     startMs: int = Field(strict=True, ge=0)
     endMs: int = Field(strict=True, gt=0)
 

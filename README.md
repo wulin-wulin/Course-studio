@@ -319,7 +319,7 @@ MinerU 再进入课程创建；不要把不完整的纲要直接当成正式
 ## 知识点视频 Demo
 
 启动前后端后，进入 **《智能体（Agent）开发》→ 知识图谱 → 视频讲解**，从列表选择知识点。
-阅读页可以播放片段并查看它在原视频里的时间范围。演示短片和清单随仓库提供，
+阅读页可以播放片段并查看摘要和原视频时间范围。图谱的「视频讲解」菜单显示知识点覆盖率和视频时长覆盖率。知识点以至少关联一个已发布片段计入，视频时长按每条原视频上的区间并集累计。演示短片和清单随仓库提供，
 本地展示可设置 `OPENCODE_ENABLED=false`。
 
 清单位于 `course-data/videos/<course-id>/manifest.json`，包含原视频 ID、文件名、时长和
@@ -353,6 +353,20 @@ $env:PADDLE_PDX_MODEL_SOURCE = "bos"
 $plan = "course-data/videos/$courseId/manifest.json"
 & $videoPython scripts/course_video_demo.py --course-id $courseId publish --plan $plan --video-dir "E:\video"
 ```
+
+### 复核整节视频的覆盖率
+
+从视频时间轴出发时，运行整节转写命令（以下以第 2 节为例）。已处理的转写分段会保留在
+`.tools/video-demo/analysis/`，中断后可以继续。可以通过 `--ocr-evidence` 加载同一原片的
+`ocr-*.json`，把关键画面的文字和字幕一起用于匹配。
+
+```powershell
+& $videoPython scripts/course_video_timeline.py --course-id $courseId --video-id lesson-2 --video-file $video.FullName --cluster-id chapter-2
+```
+
+`timeline.json` 包括按原片顺序排列的字幕、候选知识点和已发布区间。复核时按教学主题合并
+连续讲解和实操，再把确认的区间及摘要写入发布清单。可让同一时间范围关联多个知识点。
+本课程的发布复核记录见 `course-data/videos/textbook-5f72cad3a189b1a849aef7a8/coverage-review.json`。
 
 ## 本地运行
 

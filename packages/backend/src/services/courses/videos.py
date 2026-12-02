@@ -37,9 +37,41 @@ def read_video_manifest(courses_root: Path, course_id: str) -> CourseVideoManife
     return manifest
 
 
-def video_clip_counts(courses_root: Path, course_id: str) -> Counter[str]:
+def add_video_index_metadata(courses_root: Path, course_id: str, index: dict) -> dict:
     manifest = read_video_manifest(courses_root, course_id)
-    return Counter(clip.pointId for clip in manifest.clips) if manifest else Counter()
+    if manifest is None:
+        return index
+
+    points = index["points"]
+    point_ids = {point["id"] for point in points}
+    clips = [clip for clip in manifest.clips if clip.pointId in point_ids]
+    counts = Counter(clip.pointId for clip in clips)
+    for point in points:
+        if count := counts[point["id"]]:
+            point["videoClipCount"] = count
+
+    ranges_by_source: dict[str, list[tuple[int, int]]] = {
+        source.id: [] for source in manifest.sources
+    }
+    for clip in clips:
+        ranges_by_source[clip.videoId].append((clip.startMs, clip.endMs))
+    index["videoCoverage"] = {
+        "coveredPoints": len(counts),
+        "totalPoints": len(point_ids),
+        "coveredDurationMs": sum(_covered_duration(ranges) for ranges in ranges_by_source.values()),
+        "totalDurationMs": sum(source.durationMs for source in manifest.sources),
+    }
+    return index
+
+
+def _covered_duration(ranges: list[tuple[int, int]]) -> int:
+    duration = 0
+    covered_until = 0
+    for start, end in sorted(ranges):
+        if end > covered_until:
+            duration += end - max(start, covered_until)
+            covered_until = end
+    return duration
 
 
 def point_video_clips(courses_root: Path, course_id: str, point_id: str) -> list[dict]:

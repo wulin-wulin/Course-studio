@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { buildSceneInputs, normalizeForestIndex } from "@/course/forest/forestAdapter";
 import { isQuestionBankCourse } from "@/course/forest/questionPresentation";
+import { formatVideoTime } from "./CourseVideoClips";
 import type {
   CourseDataChangedDetail,
   CourseMeta,
@@ -44,6 +45,10 @@ type CourseForestViewportProps = {
 };
 
 type SequenceLayer = "cluster" | "point";
+
+function formatCoverage(covered: number, total: number) {
+  return total > 0 ? (100 * covered / total).toFixed(1) + "%" : "—";
+}
 
 /** The map view for one selected course. Point selection opens a dedicated reader. */
 export function CourseForestViewport({
@@ -259,6 +264,7 @@ export function CourseForestViewport({
   );
 
   const videoPoints = index?.points.filter((point) => (point.videoClipCount ?? 0) > 0) ?? [];
+  const videoCoverage = index?.videoCoverage;
 
   return (
     <section className="course-forest" aria-label={`${course.title}${isQuestionBank ? "问题图谱" : "知识森林"}`}>
@@ -307,13 +313,21 @@ export function CourseForestViewport({
           )}
         </div>
 
-        {videoPoints.length > 0 && (
+        {(videoCoverage || videoPoints.length > 0) && (
           <details className="course-forest__video-picker">
             <summary className="course-forest__sequence-toggle" aria-label="视频讲解" title="视频讲解">
               <PlayCircle aria-hidden="true" size={16} />
               <span>视频讲解</span>
             </summary>
             <div className="course-forest__search-results course-forest__video-options">
+              {videoCoverage && (
+                <dl className="course-forest__video-coverage">
+                  <dt>知识点覆盖率</dt>
+                  <dd>{formatCoverage(videoCoverage.coveredPoints, videoCoverage.totalPoints)} · {videoCoverage.coveredPoints}/{videoCoverage.totalPoints} 个</dd>
+                  <dt>视频时长覆盖率</dt>
+                  <dd>{formatCoverage(videoCoverage.coveredDurationMs, videoCoverage.totalDurationMs)} · {formatVideoTime(videoCoverage.coveredDurationMs)} / {formatVideoTime(videoCoverage.totalDurationMs)}</dd>
+                </dl>
+              )}
               {videoPoints.map((point) => (
                 <button key={point.id} type="button" onClick={() => openPoint(point.id)}>
                   <strong>{point.title}</strong>
