@@ -461,7 +461,7 @@ export function AppShell() {
               }}
             />
           ) : (
-            <CourseWorkspace route={route} navigate={navigate} />
+            <CourseWorkspace route={route} navigate={navigate} onEnterReading={closeAgentPanel} />
           )}
         </section>
         {isAgentPanelOpen && (
@@ -545,9 +545,11 @@ function getFocusableElements(container: HTMLElement) {
 function CourseWorkspace({
   route,
   navigate,
+  onEnterReading,
 }: {
   route: Extract<AppRoute, { kind: "forest" | "reading" }>;
   navigate: (path: string) => void;
+  onEnterReading: () => void;
 }) {
   const [course, setCourse] = useState<CourseMeta | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -574,6 +576,12 @@ function CourseWorkspace({
       alive = false;
     };
   }, [route.courseId]);
+
+  const isLesson = route.kind === "reading" && course?.id === route.courseId
+    && course.presentationType !== "question-bank" && !course.placeholder;
+  useEffect(() => {
+    if (isLesson) onEnterReading();
+  }, [isLesson, onEnterReading]);
 
   if (error) {
     return (

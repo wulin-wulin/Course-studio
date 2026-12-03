@@ -39,6 +39,7 @@
 | `indexEntry` | 本点完整、冻结的索引项 JSON（`id/title/shortSummary/difficulty/importance/keyTerms`） |
 | `sequence` | `order`（从 1 起）、`previousPointId`、`nextPointId`；首末点对应值为 `null` |
 | `registryPath` | 全量 `id/title/difficulty/shortSummary` 注册表，每个知识点一行 |
+| `chapter` | 可选。已确认的教材章节或培养方案主组，含 `id/title` 和按冻结阅读顺序排列的 `points`（`id/title/shortSummary`）。用于章内分工 |
 | `evidence` | 仅 `textbook-grounded`：`origin`、`anchorPointId`（扩展点）、`markdownPath`、有序 `spans`；培养方案模式另含 `coverage/requirementRefs/changeReason` |
 | `sourceEvidence` | 仅 `researched`：本点 `manifest.pointEvidence` 单项原样（`kind/sourceRefs/confidence/scopeStatus`）及其 `sourceRefs` 指向的 `sources` 记录原样 |
 
@@ -103,13 +104,31 @@
    必须修正。不要使用固定 token 百分比。学习资产必须声明
    `anchorBlockId/outcomeRefs/learningPurpose/grounding/fallback`，引用不得悬空；类型自有参数放在
    `config`，不得借此放入未经 provenance 支持的事实。
-   modules 按通用学习骨架和知识类型动态选择，通常为 4–7 个；概念型突出边界与正反例，定量型突出
-   变量/单位/假设/推导/参数实验，流程型突出条件/分支/错误恢复，比较型突出统一维度与取舍，诊断型
-   突出症状到修复的证据链，案例型突出决策、结果、反思与迁移；只改 `primaryPattern` 名称而沿用
-   同一套栏目不算完成差异化重编。不要在正文重复顶部 outcomes。每个 block 的 `moduleId` 必须命中
-   module，`depth` 只能是 `core|support|advanced`；块数组顺序就是阅读顺序，块 ID 在点内唯一。
+   用下节规则确定正文编排。每个 block 的 `moduleId` 必须命中 module，`depth` 只能是
+   `core|support|advanced`；块数组顺序就是阅读顺序，块 ID 在点内唯一。
    estimatedMinutes 必须包含阅读、公式/表格、互动和练习的总用时。若填写
    `completion.nextPointId`，只能使用任务包 `sequence.nextPointId`；其为 `null`（末点）时省略。
+
+## 写成可直接阅读的讲义
+
+- 读完本点证据后，先确定读者需要理解的一个具体问题、任务或判断，再安排讲解和证据块。概念可从
+  定义、反例或易混边界切入；操作可直接给出前置条件、动作及可见结果，并在有依据时说明分支和恢复；
+  案例从原材料的情境与决策切入，沿可核实的线索解释结果。比较、推导和诊断按证据实际展开。
+  `primaryPattern` 记录实际讲法；模块数由讲解需要决定，一个模块足够就用一个。收在有用的结论、
+  验证结果或练习反馈处，只有承接能帮助完成当前任务时才写过渡。正文不重复 outcomes 中的目标。
+- 有 `chapter` 时先看章内各点标题和摘要，确定本点独有的解释或动作。遇到反复出现的概念，把完整的
+  定义和首个必要示例写在最早明确负责解释它的点，后续点只交代当前任务所需前提或简短回指。
+  无法从章内清单确认时，保留读者理解本点所必需的定义。每个案例负责一个不同的判断或操作。材料有
+  连续案例时，承接已有输入或结果，讲清本点新做什么。章内清单只用于编排，正文依据仍取自本点证据；
+  所有教材 ref 的覆盖和首次出现顺序照旧。
+- 模型补充带来一个可说清的新作用，例如解释原因、给出边界反例、演示关键一步或检查能否实际应用。
+  教材段落已说明的内容直接往下推进，删掉换词重述、对本点的自我介绍和泛化小结。用具体主题命名
+  模块和内容块。`模型补充`、`AI 补充`、`教材块` 等来源标签由 provenance 表达，避免写进标题或段首。
+  课件示意、假设例子、推断和实测结果仍须在正文自然区分，不能替讲者虚构意图或因果。
+- 动画紧跟需要观察状态变化或验证机制的讲解，自查紧跟读者已有足够信息作判断的位置。自查给出明确
+  问题和可独立理解的反馈；如果已设计同目的练习或交互，用已有内容提供完成条件，避免在正文再抄一遍。
+  使用 `learningAssets` 时分别锚定能支撑各自目的的块，保留有用的 fallback。动画请求及其机制字段仍按
+  合同填写。
 
 ## 教材证据（仅任务包含 `evidence` 时）
 
@@ -156,8 +175,7 @@
   旧版教材契约：正文使用栏目式 v1，在 point 顶层写入与该点 pointEvidence 一致的 `origin`、原样复制
   这些 `sourceSpans` 对象，并写 `modelEnriched: true`；不写 ref，也不与 v2 content 混写。
   `finalize-point-drafts` 不会为旧格式展开 ref。
-- 每个教材点和受控扩展点都必须同时包含教材块和模型补充块。哪些内容来自教材、哪些是模型补充，
-  必须能从 block provenance 与标题呈现中清楚区分。
+- 每个教材点和受控扩展点都必须同时包含教材块和模型补充块，由 block provenance 区分出处。
 
 ## 来源与事实约束
 
@@ -196,7 +214,7 @@
 - 必填数组达到下限且没有重复；
 - `prerequisites` 全部存在于注册表、无自引用；
 - `needed: true` 时五项机制信息与 `suggestion` 完整，`needed: false` 时二者都不存在；
-- 正文不是标题替换式模板；
+- 模块和案例推进本点的学习任务。相邻块无换词重述，来源标签和编排说明未混入讲解；
 - 教材模式中教材块 ref 的有序覆盖与 `evidence.spans` 完全一致。
 
 ## 验收与修复

@@ -81,17 +81,16 @@ class CourseAgentPromptContractTest(unittest.TestCase):
                 self.assertIn("压缩重复", prompt)
                 self.assertIn("事实、定义、公式", prompt)
                 self.assertIn("固定 token", prompt)
-                self.assertIn("4–7", prompt)
-                self.assertIn("正文不要", prompt)
+                self.assertIn("一个模块", prompt)
+                self.assertNotRegex(prompt, r"4[–—-]7")
+                self.assertIn("简短回引", prompt)
+                self.assertIn("正文不重复目标列表", prompt)
                 self.assertIn("estimatedMinutes", prompt)
-                self.assertIn("公式/表格", prompt)
+                self.assertIn("公式与表格理解", prompt)
                 self.assertIn("learningAssets", prompt)
                 self.assertIn("grounding.basedOnBlockIds", prompt)
                 self.assertIn("fallback", prompt)
-                self.assertIn("正反例", prompt)
-                self.assertIn("错误恢复", prompt)
-                self.assertIn("症状", prompt)
-                self.assertIn("反思", prompt)
+                self.assertIn("可以独立判断的位置", prompt)
 
     def test_worker_flow_declares_task_preparation_actions(self):
         documents = _worker_flow_documents()
@@ -245,7 +244,10 @@ class CourseAgentPromptContractTest(unittest.TestCase):
             "basedOnBlockIds",
             "faithful",
             "teaching-first",
-            "4–7",
+            "一个模块足够就用一个",
+            "章内清单只用于编排",
+            "简短回指",
+            "使用 `learningAssets` 时分别锚定",
             "estimatedMinutes",
             "sequence.nextPointId",
             "没有明确证据时写 `[]`",
@@ -262,6 +264,7 @@ class CourseAgentPromptContractTest(unittest.TestCase):
             with self.subTest(content_brief=required):
                 self.assertIn(required, content_brief)
         self.assertIn("不抄写", content_brief)
+        self.assertNotRegex(content_brief, r"4[–—-]7")
 
         animation_brief = briefs["animation-worker-brief.md"]
         for required in (

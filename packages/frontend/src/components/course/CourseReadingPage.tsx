@@ -50,10 +50,12 @@ import {
   textbookSourceLocator,
   textbookSourceTechnicalDetails,
 } from "@/course/forest/textbookContent";
+import { resolveTextbookReadingAssets } from "@/course/forest/textbookReadingAssets";
 import { MarkdownContent } from "../chat/MarkdownContent";
 import { COURSE_VIDEO_SECTION, CourseVideoClips } from "./CourseVideoClips";
 import { QuantizationLab, type QuantizationLabPreset } from "./QuantizationLab";
 import "./courseReading.css";
+import "./courseReadingEditorial.css";
 
 type CourseReadingPageProps = {
   course: CourseMeta;
@@ -68,6 +70,8 @@ type ArticleSection = {
   id: string;
   label: string;
 };
+
+type ArticleOutline = { pointId: string; sections: ArticleSection[] };
 
 type ContentBlockReference = {
   id: string;
@@ -88,8 +92,6 @@ type IndexedTextbookBlock = {
 type TextbookReadingModule = {
   id: string;
   title: string;
-  role?: string;
-  description?: string;
   explicit: boolean;
   blocks: IndexedTextbookBlock[];
 };
@@ -120,6 +122,9 @@ export function CourseReadingPage({
   const [isDockOpen, setIsDockOpen] = useState(() => window.innerWidth >= 1600);
   const [expandedDirectoryClusterId, setExpandedDirectoryClusterId] = useState<string | null>(null);
   const [layoutMode, setLayoutMode] = useState<ReaderLayoutMode>(() => readerLayoutMode(window.innerWidth));
+  const [isSectionRailWide, setIsSectionRailWide] = useState(() => window.innerWidth >= 1260);
+  const [articleOutline, setArticleOutline] = useState<ArticleOutline | null>(null);
+  const [activeSectionId, setActiveSectionId] = useState("");
   const readerRef = useRef<HTMLElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -207,7 +212,8 @@ export function CourseReadingPage({
     if (!reader || typeof ResizeObserver === "undefined") return;
     const updateDockForWidth = (width: number) => {
       setLayoutMode(readerLayoutMode(width));
-      if (dockPreferenceRef.current === "auto") setIsDockOpen(width >= 1120);
+      setIsSectionRailWide(width >= 1260);
+      if (dockPreferenceRef.current === "auto") setIsDockOpen(width > 1120);
     };
     updateDockForWidth(reader.getBoundingClientRect().width);
     const observer = new ResizeObserver((entries) => {
@@ -319,11 +325,93 @@ export function CourseReadingPage({
   }, [navigationPoints, pointId]);
 
   const readerStyle = useMemo(() => readerPaletteStyle(activeCluster), [activeCluster]);
+  const isEditorial = !isQuestionBank && !isQuestionPresentationPoint(point);
+  const outline = isEditorial && !isLoading && !error && articleOutline?.pointId === pointId
+    ? articleOutline.sections
+    : null;
+  const showSectionRail = isEditorial && isSectionRailWide;
+  const hasSectionOutline = (outline?.length ?? 0) > 1;
+
+  useEffect(() => {
+    const root = mainRef.current;
+    if (!root || !outline?.length) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const rootTop = root.getBoundingClientRect().top;
+      const atEnd = root.scrollTop > 0 && root.scrollHeight - root.clientHeight - root.scrollTop <= 2;
+      let current = outline[0]?.id ?? "";
+      for (const section of outline) {
+        const target = document.getElementById(section.id);
+        if (!target?.getClientRects().length) continue;
+        if (!atEnd && target.getBoundingClientRect().top - rootTop > 120) break;
+        current = section.id;
+      }
+      setActiveSectionId(current);
+    };
+    const scheduleUpdate = () => {
+      if (!frame) frame = window.requestAnimationFrame(update);
+    };
+    update();
+    root.addEventListener("scroll", scheduleUpdate, { passive: true });
+    root.addEventListener("toggle", scheduleUpdate, true);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleUpdate);
+    if (root.firstElementChild) observer?.observe(root.firstElementChild);
+    return () => {
+      root.removeEventListener("scroll", scheduleUpdate);
+      root.removeEventListener("toggle", scheduleUpdate, true);
+      observer?.disconnect();
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [outline]);
+
+  const jumpToSection = (section: ArticleSection) => {
+    if (isDockOverlayOpen) setDock(false, false);
+    window.requestAnimationFrame(() => {
+      const root = mainRef.current;
+      const target = document.getElementById(section.id);
+      if (!root || !target || !root.contains(target)) return;
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      target.tabIndex = -1;
+      if (!target.hasAttribute("aria-label")) target.setAttribute("aria-label", section.label);
+      root.scrollTo({
+        top: Math.max(0, root.scrollTop + target.getBoundingClientRect().top - root.getBoundingClientRect().top - 22),
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+      setActiveSectionId(section.id);
+      target.focus({ preventScroll: true });
+    });
+  };
+
+  const sectionOutline = hasSectionOutline && outline ? (
+    <nav className="course-reader__dock-content-nav" aria-label="本节目录">
+      <h2>本节目录</h2>
+      <ol>
+        {outline.map((section) => (
+          <li key={section.id}>
+            <button
+              type="button"
+              aria-current={section.id === activeSectionId ? "location" : undefined}
+              onClick={() => jumpToSection(section)}
+            >
+              {section.label}
+            </button>
+          </li>
+        ))}
+      </ol>
+    </nav>
+  ) : null;
 
   return (
     <section
       ref={readerRef}
-      className={`course-reader course-reader--${layoutMode} ${isDockOpen ? "" : "course-reader--dock-collapsed"}`}
+      className={[
+        "course-reader",
+        `course-reader--${layoutMode}`,
+        isDockOpen ? "" : "course-reader--dock-collapsed",
+        isEditorial ? "course-reader--editorial" : "",
+        showSectionRail ? "course-reader--section-rail" : "",
+      ].filter(Boolean).join(" ")}
       aria-label={`${course.title}${isQuestionBank ? "题目" : "知识点"}阅读`}
       style={readerStyle}
     >
@@ -347,7 +435,7 @@ export function CourseReadingPage({
               <MapIcon aria-hidden="true" size={15} />
               {isQuestionBank ? "问题图谱" : `${course.title}知识地图`}
             </button>
-            {activePoint?.title && (
+            {!isEditorial && activePoint?.title && (
               <>
                 <ChevronRight aria-hidden="true" size={13} />
                 <span aria-current="page">{activePoint.title}</span>
@@ -375,6 +463,7 @@ export function CourseReadingPage({
 
           {!isLoading && !error && activePoint && index && (
             <ReadingArticle
+              key={pointId}
               point={activePoint as CoursePointDetail}
               cluster={activeCluster}
               course={course}
@@ -387,6 +476,7 @@ export function CourseReadingPage({
               headingRef={headingRef}
               scrollRootRef={mainRef}
               onOpenPoint={onOpenPoint}
+              onOutlineChange={setArticleOutline}
             />
           )}
         </div>
@@ -449,6 +539,8 @@ export function CourseReadingPage({
               </button>
             </div>
 
+            {!showSectionRail && sectionOutline}
+
             {usesCourseSequence ? (
               <ol ref={dockListRef} className="course-reader__dock-list course-reader__dock-list--course">
                 {courseDirectoryGroups.map((group, groupIndex) => {
@@ -464,7 +556,7 @@ export function CourseReadingPage({
                       >
                         <i style={{ backgroundColor: group.cluster.accent }} aria-hidden="true" />
                         <span>
-                          <small>{isQuestionBank ? "题型簇" : "知识簇"} {String(groupIndex + 1).padStart(2, "0")}</small>
+                          {!isEditorial && <small>{isQuestionBank ? "题型簇" : "知识簇"} {String(groupIndex + 1).padStart(2, "0")}</small>}
                           <strong>{group.cluster.title}</strong>
                         </span>
                         <em>{group.points.length}</em>
@@ -549,6 +641,7 @@ export function CourseReadingPage({
           </button>
         )}
       </aside>
+      {showSectionRail && <div className="course-reader__section-rail">{sectionOutline}</div>}
     </section>
   );
 }
@@ -566,6 +659,7 @@ type ReadingArticleProps = {
   headingRef: RefObject<HTMLHeadingElement | null>;
   scrollRootRef: RefObject<HTMLDivElement | null>;
   onOpenPoint: (point: ForestPoint) => void;
+  onOutlineChange: (outline: ArticleOutline) => void;
 };
 
 function ReadingArticle(props: ReadingArticleProps) {
@@ -627,8 +721,6 @@ function buildTextbookReadingModules(
     modules.push({
       id: occurrence === 1 ? baseId : `${baseId}--segment-${occurrence}`,
       title: definition?.title ?? learningBlockTitle(block),
-      ...(definition?.role ? { role: definition.role } : {}),
-      ...(definition?.description ? { description: definition.description } : {}),
       explicit: Boolean(block.moduleId),
       blocks: [{ block, sourceIndex }],
     });
@@ -636,508 +728,281 @@ function buildTextbookReadingModules(
   return modules;
 }
 
-function placeLearningAssets(assets: TextbookLearningAsset[], blocks: TextbookContentBlock[]) {
-  const blockIds = new Set(blocks.map((block) => block.id));
-  const byAnchor = new Map<string, TextbookLearningAsset[]>();
-  const unanchored: TextbookLearningAsset[] = [];
-  for (const asset of assets) {
-    if (!blockIds.has(asset.anchorBlockId)) {
-      unanchored.push(asset);
-      continue;
-    }
-    const anchored = byAnchor.get(asset.anchorBlockId) ?? [];
-    anchored.push(asset);
-    byAnchor.set(asset.anchorBlockId, anchored);
-  }
-  return { byAnchor, unanchored };
+function hasAdditionalDepth(item: { depth?: TextbookLearningDepth }) {
+  return item.depth === "support" || item.depth === "advanced";
 }
 
-function LearningDesignOverview({
-  design,
-  prerequisites,
-  allPoints,
-  showEditorialPolicy,
-}: {
-  design: TextbookLearningDesign;
-  prerequisites: string[];
-  allPoints: ForestPoint[];
-  showEditorialPolicy: boolean;
-}) {
-  const outcomes = design.outcomes ?? [];
-  const prerequisiteLabels = prerequisites.map((reference) => (
-    allPoints.find((candidate) => candidate.id === reference || candidate.title === reference)?.title ?? reference
-  ));
-  const editorialPolicy = showEditorialPolicy ? design.editorialPolicy : undefined;
-  if (outcomes.length === 0 && prerequisites.length === 0 && !editorialPolicy) return null;
-  const hasLessonNotes = prerequisites.length > 0 || Boolean(editorialPolicy);
-  return (
-    <section
-      className={`course-reader__learning-overview ${hasLessonNotes ? "" : "is-outcomes-only"}`.trim()}
-      aria-label="本节学习设计"
-    >
-      {outcomes.length > 0 && (
-        <div className="course-reader__learning-outcomes">
-          <strong><CheckCircle2 aria-hidden="true" size={15} />学完你将能够</strong>
-          <ul>
-            {outcomes.map((outcome, index) => <li key={outcome.id ?? `${outcome.text}-${index}`}>{outcome.text}</li>)}
-          </ul>
-        </div>
-      )}
-      {hasLessonNotes && (
-        <div className="course-reader__lesson-notes">
-          {prerequisites.length > 0 && (
-            <p><strong>开始前</strong><span>{prerequisiteLabels.join("、")}</span></p>
-          )}
-          {editorialPolicy && (
-            <p><strong>编排说明</strong><span>{editorialPolicy}</span></p>
-          )}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function LearningCompletionCard({
-  design,
-  blocks,
-  allPoints,
-  onOpenPoint,
-}: {
-  design: TextbookLearningDesign;
-  blocks: TextbookContentBlock[];
-  allPoints: ForestPoint[];
-  onOpenPoint: (point: ForestPoint) => void;
-}) {
-  const completion = design.completion;
-  if (!completion) return null;
-  const outcomeRefs = new Set(completion.outcomeRefs ?? []);
-  const outcomes = (design.outcomes ?? []).filter((outcome) => (
-    outcomeRefs.size === 0 || (outcome.id ? outcomeRefs.has(outcome.id) : false)
-  ));
-  const exercise = completion.exerciseBlockId
-    ? blocks.find((block) => block.id === completion.exerciseBlockId)
-    : undefined;
-  const nextPoint = completion.nextPointId
-    ? allPoints.find((candidate) => candidate.id === completion.nextPointId)
-    : undefined;
-  if (
-    outcomes.length === 0
-    && !completion.method
-    && (completion.successCriteria?.length ?? 0) === 0
-    && !exercise
-    && !nextPoint
-  ) return null;
-
-  return (
-    <section className="course-reader__completion" aria-label="本节达成检查">
-      <header>
-        <span><CheckCircle2 aria-hidden="true" size={15} />达成检查</span>
-        <h2>把本节知识变成可用能力</h2>
-      </header>
-      {completion.method && <RichText content={completion.method} />}
-      {outcomes.length > 0 && (
-        <ul className="course-reader__completion-outcomes">
-          {outcomes.map((outcome, index) => (
-            <li key={outcome.id ?? `${outcome.text}-${index}`}>{outcome.text}</li>
-          ))}
-        </ul>
-      )}
-      {(completion.successCriteria?.length ?? 0) > 0 && (
-        <div className="course-reader__completion-criteria">
-          <strong>完成标准</strong>
-          <ul>
-            {completion.successCriteria?.map((criterion, index) => (
-              <li key={`${criterion}-${index}`}>{criterion}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {(exercise || nextPoint) && (
-        <footer>
-          {exercise && <span>完成“{learningBlockTitle(exercise)}”后，再检查上述目标。</span>}
-          {nextPoint && (
-            <button type="button" onClick={() => onOpenPoint(nextPoint)}>
-              继续学习：{nextPoint.title}<ChevronRight aria-hidden="true" size={15} />
-            </button>
-          )}
-        </footer>
-      )}
-    </section>
-  );
-}
-
-function TextbookReadingArticle({
+function ReadingHeading({
   point,
-  content,
   cluster,
   course,
-  allPoints,
-  previous,
-  next,
   positionInCluster,
   clusterTotal,
-  usesCourseSequence,
   headingRef,
-  scrollRootRef,
+}: Pick<ReadingArticleProps, "point" | "cluster" | "course" | "positionInCluster" | "clusterTotal" | "headingRef">) {
+  return (
+    <header className="course-reader__heading">
+      <div className="course-reader__tags">
+        <span>{cluster?.title ?? course.title}</span>
+        {positionInCluster > 0 && clusterTotal > 0 && <span>{positionInCluster} / {clusterTotal}</span>}
+      </div>
+      <h1 ref={headingRef} id="course-point-title" tabIndex={-1}>{point.title}</h1>
+      {point.shortSummary && <RichText content={point.shortSummary} className="course-reader__summary" />}
+    </header>
+  );
+}
+
+function ReadingActions({ previous, next, onOpenPoint }: Pick<ReadingArticleProps, "previous" | "next" | "onOpenPoint">) {
+  if (!previous && !next) return null;
+  return (
+    <nav className="course-reader__article-actions" aria-label="继续学习">
+      {previous && (
+        <button type="button" onClick={() => onOpenPoint(previous)} aria-label={`上一节：${previous.title}`}>
+          <ChevronLeft size={16} aria-hidden="true" />上一节
+        </button>
+      )}
+      {next && (
+        <button type="button" className="course-reader__next-point" onClick={() => onOpenPoint(next)}>
+          <span><small>下一节</small><strong>{next.title}</strong></span>
+          <ChevronRight size={17} aria-hidden="true" />
+        </button>
+      )}
+    </nav>
+  );
+}
+
+function ReadingReferences({
+  point,
+  allPoints,
   onOpenPoint,
-}: ReadingArticleProps & { content: TextbookPointContentV2 }) {
+}: Pick<ReadingArticleProps, "point" | "allPoints" | "onOpenPoint">) {
+  if (![point.keyTerms, point.prerequisites, point.related, point.aliases].some((items) => items?.length)) return null;
+  return (
+    <details className="course-reader__reading-tools course-reader__related-reading">
+      <summary>相关知识与术语</summary>
+      <div className="course-reader__reference-grid">
+        <TagSection title="关键词" items={point.keyTerms ?? []} />
+        <ReferenceSection title="前置知识" references={point.prerequisites ?? []} allPoints={allPoints} onOpenPoint={onOpenPoint} />
+        <ReferenceSection title="相关知识" references={point.related ?? []} allPoints={allPoints} onOpenPoint={onOpenPoint} />
+        <TagSection title="别名与关联称呼" items={point.aliases ?? []} muted />
+      </div>
+    </details>
+  );
+}
+
+function TextbookReadingArticle(props: ReadingArticleProps & { content: TextbookPointContentV2 }) {
+  const { point, course, content, allPoints, onOpenPoint, onOutlineChange } = props;
   const [viewMode, setViewMode] = useState<TextbookReaderView>("learning");
-  const [readingDepth, setReadingDepth] = useState<TextbookReadingDepthMode>("full");
-  const pointLearningDesign = useMemo(
-    () => normalizeTextbookLearningDesign(point.learningDesign),
-    [point.learningDesign],
-  );
-  const learningDesign = useMemo(
-    () => mergeLearningDesign(pointLearningDesign, content.learningDesign ?? null),
-    [content.learningDesign, pointLearningDesign],
-  );
-  const learningAssets = useMemo(() => {
-    const pointAssets = normalizeTextbookLearningAssets(point.learningAssets);
-    const merged = [...(content.learningAssets ?? []), ...pointAssets];
-    const ids = new Set<string>();
-    return merged.flatMap((asset) => {
-      if (ids.has(asset.id)) return [];
-      ids.add(asset.id);
-      return [asset];
-    }).map((asset, index) => (
-      !asset.animationType && index === 0 && point.animationType && point.animationType !== "none"
-        ? { ...asset, animationType: point.animationType }
-        : asset
-    ));
-  }, [content.learningAssets, point.animationType, point.learningAssets]);
+  const [readingDepth, setReadingDepth] = useState<TextbookReadingDepthMode>("core");
+  const learningDesign = useMemo(() => mergeLearningDesign(
+    normalizeTextbookLearningDesign(point.learningDesign), content.learningDesign ?? null,
+  ), [content.learningDesign, point.learningDesign]);
+  const pointAssets = useMemo(() => normalizeTextbookLearningAssets(point.learningAssets), [point.learningAssets]);
   const showAllDepths = viewMode !== "learning" || readingDepth === "full";
-  const visibleLearningAssets = useMemo(
-    () => showAllDepths
-      ? learningAssets
-      : learningAssets.filter((asset) => !asset.depth || asset.depth === "core"),
-    [learningAssets, showAllDepths],
-  );
-  const hasLegacyAnimation = Boolean(point.animationType && point.animationType !== "none");
-  const hasInlineAnimation = visibleLearningAssets.some((asset) => Boolean(asset.animationType));
-  const hasDeclaredAnimation = hasInlineAnimation || (learningAssets.length === 0 && hasLegacyAnimation);
-  const [animationAvailability, setAnimationAvailability] = useState<AnimationAvailability>(
-    hasDeclaredAnimation ? "checking" : "unavailable",
-  );
   const modules = useMemo(
     () => buildTextbookReadingModules(content.blocks, learningDesign?.modules ?? []),
     [content.blocks, learningDesign?.modules],
   );
-  const visibleModules = useMemo(() => {
-    if (showAllDepths) return modules;
-    return modules.flatMap((module) => {
-      const blocks = module.blocks.filter(({ block }) => !block.depth || block.depth === "core");
-      return blocks.length > 0 ? [{ ...module, blocks }] : [];
-    });
-  }, [modules, showAllDepths]);
-  const visibleBlocks = useMemo(
-    () => visibleModules.flatMap((module) => module.blocks.map(({ block }) => block)),
-    [visibleModules],
-  );
-  const assetPlacement = useMemo(
-    () => placeLearningAssets(visibleLearningAssets, content.blocks),
-    [content.blocks, visibleLearningAssets],
-  );
-  const hasVideoClips = Boolean(point.videoClips?.length);
-  const sections = useMemo<ArticleSection[]>(() => [
-    ...(hasVideoClips ? [COURSE_VIDEO_SECTION] : []),
-    ...visibleModules.map((module, moduleIndex) => ({
-      id: textbookModuleDomId(module, moduleIndex),
-      label: module.title,
-    })),
-  ], [hasVideoClips, visibleModules]);
-  const [activeSectionId, setActiveSectionId] = useState(sections[0]?.id ?? "");
-  const articleTocRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setAnimationAvailability(hasDeclaredAnimation ? "checking" : "unavailable");
-  }, [hasDeclaredAnimation, point.id]);
-
-  useEffect(() => {
-    setActiveSectionId(sections[0]?.id ?? "");
-    const root = scrollRootRef.current;
-    if (!root || sections.length === 0) return;
-    let frame = 0;
-    const update = () => {
-      frame = 0;
-      const rootTop = root.getBoundingClientRect().top;
-      let current = sections[0]?.id ?? "";
-      for (const section of sections) {
-        const element = document.getElementById(section.id);
-        if (!element) continue;
-        if (element.getBoundingClientRect().top - rootTop <= 180) current = section.id;
-        else break;
+  const { fullPlacement, corePlacement } = useMemo(() => {
+    const assetOptions = {
+      blocks: content.blocks,
+      contentAssets: content.learningAssets,
+      pointAssets,
+      pointAnimationType: point.animationType,
+      pointAnimationSuggestion: point.animationSuggestion,
+    };
+    return {
+      fullPlacement: resolveTextbookReadingAssets({
+        ...assetOptions, visibleBlocks: content.blocks, includeSupport: true,
+      }),
+      corePlacement: resolveTextbookReadingAssets({
+        ...assetOptions, visibleBlocks: content.blocks.filter((block) => !hasAdditionalDepth(block)), includeSupport: false,
+      }),
+    };
+  }, [content.blocks, content.learningAssets, point.animationSuggestion, point.animationType, pointAssets]);
+  // An older lesson may only have supplemental blocks. Open them so it still has a readable body.
+  const expandSupport = showAllDepths || content.blocks.every(hasAdditionalDepth);
+  const placement = expandSupport ? fullPlacement : corePlacement;
+  const hasVideo = Boolean(point.videoClips?.length);
+  const sections = useMemo<ArticleSection[]>(() => {
+    const outline: ArticleSection[] = hasVideo ? [COURSE_VIDEO_SECTION] : [];
+    for (const module of modules) {
+      const visible = module.blocks.filter(({ block }) => expandSupport || !hasAdditionalDepth(block));
+      if (visible.length === 0) continue;
+      outline.push({ id: textbookModuleDomId(module), label: module.title });
+      for (const { block } of visible) {
+        outline.push(...(placement.byAnchor.get(block.id) ?? []).map(learningAssetOutline));
       }
-      setActiveSectionId(current);
-    };
-    const onScroll = () => {
-      if (frame) return;
-      frame = window.requestAnimationFrame(update);
-    };
-    update();
-    root.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      root.removeEventListener("scroll", onScroll);
-      if (frame) window.cancelAnimationFrame(frame);
-    };
-  }, [point.id, scrollRootRef, sections]);
+    }
+    outline.push(...placement.unanchored.map(learningAssetOutline));
+    return outline;
+  }, [expandSupport, hasVideo, modules, placement]);
 
   useEffect(() => {
-    const container = articleTocRef.current;
-    const activeButton = container?.querySelector<HTMLElement>("[data-section-active='true']");
-    if (!container || !activeButton) return;
-    container.scrollTo({
-      left: activeButton.offsetLeft - (container.clientWidth - activeButton.clientWidth) / 2,
-      behavior: "smooth",
-    });
-  }, [activeSectionId]);
+    onOutlineChange({ pointId: point.id, sections });
+  }, [onOutlineChange, point.id, sections]);
 
-  const scrollToSection = (section: ArticleSection) => {
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const target = document.getElementById(section.id);
-    const root = scrollRootRef.current;
-    if (!target || !root) return;
-    target.tabIndex = -1;
-    if (!target.hasAttribute("aria-label")) target.setAttribute("aria-label", section.label);
-    root.scrollTo({
-      top: Math.max(
-        0,
-        root.scrollTop + target.getBoundingClientRect().top - root.getBoundingClientRect().top - 72,
-      ),
-      behavior: reducedMotion ? "auto" : "smooth",
-    });
-    setActiveSectionId(section.id);
-    window.requestAnimationFrame(() => target.focus({ preventScroll: true }));
-  };
-
-  const expressionTags = [
-    point.difficulty || null,
-    point.kind ? formatPointKind(point.kind) : null,
-    viewMode !== "learning" && point.origin ? formatPointOrigin(point.origin) : null,
-    animationAvailability === "available" ? "交互演示" : null,
-  ].filter((tag): tag is string => Boolean(tag));
-
-  const onAssetAvailabilityChange = useCallback((availability: AnimationAvailability) => {
-    setAnimationAvailability((current) => {
-      if (availability === "available" || current !== "available") return availability;
-      return current;
-    });
-  }, []);
+  const renderAsset = (asset: TextbookLearningAsset) => (
+    <LearningAssetSection key={asset.id} asset={asset} courseId={course.id} pointTitle={point.title} viewMode={viewMode} />
+  );
+  const renderUnanchored = placement.unanchored.map(renderAsset);
 
   return (
     <article className={`course-reader__article course-reader__article--textbook course-reader__article--view-${viewMode}`}>
-      <header className="course-reader__heading">
-        <div className="course-reader__tags">
-          <span>{cluster?.title ?? course.title}</span>
-          {point.subtitle && point.subtitle !== cluster?.title && <span>{point.subtitle}</span>}
-          {expressionTags.map((tag) => <span key={tag}>{tag}</span>)}
-        </div>
-        <h1 ref={headingRef} id="course-point-title" tabIndex={-1}>{point.title}</h1>
-        {point.shortSummary && <RichText content={point.shortSummary} className="course-reader__summary" />}
-        <div className="course-reader__heading-meta" aria-label="知识点学习信息">
-          <span>{usesCourseSequence ? "学习路径" : "本簇"}第 {Math.max(positionInCluster, 1)} / {clusterTotal || 1} 点</span>
-          {learningDesign?.estimatedMinutes && <span>预计 {learningDesign.estimatedMinutes} 分钟</span>}
-          {learningDesign?.adaptationLevel && (
-            <span>{formatAdaptationLevel(learningDesign.adaptationLevel)}</span>
-          )}
-        </div>
-      </header>
-
-      {learningDesign && (
-        <LearningDesignOverview
-          design={learningDesign}
-          prerequisites={point.prerequisites ?? []}
-          allPoints={allPoints}
-          showEditorialPolicy={viewMode !== "learning"}
-        />
-      )}
-
-      <section className="course-reader__view-controls" aria-label="阅读视图">
-        <div>
-          <strong>阅读视图</strong>
-          <span>{readerViewDescription(viewMode)}</span>
-        </div>
-        <div className="course-reader__view-actions">
-          {viewMode === "learning" && (
-            <div className="course-reader__depth-switcher" role="group" aria-label="学习内容深度">
-              <span>学习深度</span>
-              <div>
-                {([
-                  ["core", "核心阅读"],
-                  ["full", "完整阅读"],
-                ] as const).map(([mode, label]) => (
-                  <button
-                    type="button"
-                    key={mode}
-                    className={readingDepth === mode ? "is-current" : ""}
-                    aria-pressed={readingDepth === mode}
-                    onClick={() => setReadingDepth(mode)}
-                  >
-                    {label}
-                  </button>
-                ))}
+      <ReadingHeading {...props} />
+      <details className="course-reader__reading-tools">
+        <summary>{viewMode === "learning" ? "阅读设置" : viewMode === "comparison" ? "阅读设置 · 材料对照" : "阅读设置 · 来源审计"}</summary>
+        <div className="course-reader__view-controls">
+          <div><span>{readerViewDescription(viewMode)}</span></div>
+          <div className="course-reader__view-actions">
+            {viewMode === "learning" && (
+              <div className="course-reader__depth-switcher" role="group" aria-label="学习内容深度">
+                <div>
+                  {([["core", "核心阅读"], ["full", "完整阅读"]] as const).map(([mode, label]) => (
+                    <button type="button" key={mode} aria-pressed={readingDepth === mode}
+                      className={readingDepth === mode ? "is-current" : ""} onClick={() => setReadingDepth(mode)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
+            )}
+            <div className="course-reader__view-switcher" role="group" aria-label="切换阅读视图">
+              {([["learning", "学习"], ["comparison", "材料对照"], ["audit", "来源审计"]] as const).map(([mode, label]) => (
+                <button type="button" key={mode} aria-pressed={viewMode === mode}
+                  className={viewMode === mode ? "is-current" : ""} onClick={() => setViewMode(mode)}>
+                  {label}
+                </button>
+              ))}
             </div>
-          )}
-          <div className="course-reader__view-switcher" role="group" aria-label="切换阅读视图">
-            {([
-              ["learning", "学习"],
-              ["comparison", "教材对照"],
-              ["audit", "来源审计"],
-            ] as const).map(([mode, label]) => (
-              <button
-                type="button"
-                key={mode}
-                className={viewMode === mode ? "is-current" : ""}
-                aria-pressed={viewMode === mode}
-                onClick={() => setViewMode(mode)}
-              >
-                {label}
-              </button>
-            ))}
           </div>
         </div>
-      </section>
-
-      {sections.length > 1 && (
-        <nav className="course-reader__article-toc" aria-label="本文内容目录">
-          <span>
-            <ListTree aria-hidden="true" size={14} />
-            本文内容
-            <small>{Math.max(sections.findIndex((section) => section.id === activeSectionId) + 1, 1)}/{sections.length}</small>
-          </span>
-          <div ref={articleTocRef}>
-            {sections.map((section) => (
-              <button
-                type="button"
-                key={section.id}
-                className={activeSectionId === section.id ? "is-current" : ""}
-                data-section-active={activeSectionId === section.id}
-                aria-current={activeSectionId === section.id ? "location" : undefined}
-                onClick={() => scrollToSection(section)}
-              >
-                {section.label}
-              </button>
-            ))}
-          </div>
-        </nav>
-      )}
+        {learningDesign && (
+          <ReadingNotes design={learningDesign} showEditorialPolicy={viewMode !== "learning"} />
+        )}
+      </details>
 
       <CourseVideoClips key={point.id} courseId={course.id} clips={point.videoClips} />
 
       <div className="course-reader__content-modules">
-        {visibleModules.map((module, moduleIndex) => {
-          const showModuleHeading = module.explicit
-            && normalizeComparableText(module.title)
-              !== normalizeComparableText(module.blocks[0]?.block.title ?? "");
+        {modules.map((module) => {
+          const groups: { optional: boolean; blocks: IndexedTextbookBlock[] }[] = [];
+          for (const entry of module.blocks) {
+            const optional = !expandSupport && hasAdditionalDepth(entry.block);
+            const current = groups.at(-1);
+            if (current?.optional === optional) current.blocks.push(entry);
+            else groups.push({ optional, blocks: [entry] });
+          }
+          const onlySupplement = groups.length === 1 && groups[0]?.optional;
+          const showHeading = module.explicit && !onlySupplement;
           return (
-            <section
-              key={`${module.id}-${moduleIndex}`}
-              id={textbookModuleDomId(module, moduleIndex)}
-              className={`course-reader__module course-reader__anchored-section ${module.explicit ? "is-designed" : "is-legacy"}`}
-            >
-              {showModuleHeading && (
-                <header className="course-reader__module-head">
-                  {module.role && <span>{formatLearningModuleRole(module.role)}</span>}
-                  <h2>{module.title}</h2>
-                  {module.description && <RichText content={module.description} />}
-                </header>
+            <section key={module.id} id={textbookModuleDomId(module)}
+              className={`course-reader__module course-reader__anchored-section ${module.explicit ? "is-designed" : "is-legacy"}`}>
+              {showHeading && (
+                <header className="course-reader__module-head"><h2>{module.title}</h2></header>
               )}
               <div className="course-reader__module-content">
-                {module.blocks.map(({ block, sourceIndex }) => (
-                  <Fragment key={block.id}>
-                    <TextbookContentBlockSection
-                      block={block}
-                      sourceIndex={sourceIndex}
-                      allBlocks={content.blocks}
-                      viewMode={viewMode}
-                      nestedHeading={showModuleHeading}
-                    />
-                    {(assetPlacement.byAnchor.get(block.id) ?? []).map((asset) => (
-                      <LearningAssetSection
-                        key={asset.id}
-                        asset={asset}
-                        courseId={course.id}
-                        pointTitle={point.title}
-                        viewMode={viewMode}
-                        onAvailabilityChange={onAssetAvailabilityChange}
-                      />
-                    ))}
-                  </Fragment>
-                ))}
+                {groups.map(({ optional, blocks }) => {
+                  const rendered = blocks.map(({ block, sourceIndex }) => {
+                    const assets = placement.byAnchor.get(block.id) ?? [];
+                    const additional = expandSupport ? [] : (fullPlacement.byAnchor.get(block.id) ?? []).filter(hasAdditionalDepth);
+                    return (
+                      <Fragment key={block.id}>
+                        <TextbookContentBlockSection block={block} sourceIndex={sourceIndex}
+                          allBlocks={content.blocks} viewMode={viewMode} nestedHeading={showHeading}
+                          hideHeading={viewMode === "learning" && showHeading && block === module.blocks[0]?.block
+                            && normalizeComparableText(module.title) === normalizeComparableText(learningBlockTitle(block))} />
+                        {assets.map(renderAsset)}
+                        {additional.length > 0 && (
+                          optional ? additional.map(renderAsset) : (
+                            <details className="course-reader__extra-reading">
+                              <summary>{additional.length === 1 ? learningAssetOutline(additional[0]!).label : "补充活动"}</summary>
+                              {additional.map(renderAsset)}
+                            </details>
+                          )
+                        )}
+                      </Fragment>
+                    );
+                  });
+                  return optional ? (
+                    <details key={blocks[0]!.block.id} className="course-reader__extra-reading">
+                      <summary>{onlySupplement ? module.title : `补充阅读 · ${learningBlockTitle(blocks[0]!.block)}`}</summary>
+                      {rendered}
+                      {onlySupplement && <ModuleSources blocks={blocks} />}
+                    </details>
+                  ) : <Fragment key={blocks[0]!.block.id}>{rendered}</Fragment>;
+                })}
               </div>
+              {viewMode === "learning" && !onlySupplement && <ModuleSources blocks={module.blocks} />}
             </section>
           );
         })}
-        {assetPlacement.unanchored.map((asset) => (
-          <LearningAssetSection
-            key={asset.id}
-            asset={asset}
-            courseId={course.id}
-            pointTitle={point.title}
-            viewMode={viewMode}
-            onAvailabilityChange={onAssetAvailabilityChange}
-          />
-        ))}
-        {visibleModules.length === 0 && (
-          <div className="course-reader__content-empty" role="status">
-            {content.blocks.length === 0
-              ? "该知识点暂时没有可展示的教材正文，请返回知识森林选择其他知识点或重新生成内容。"
-              : "该知识点暂时没有标记为核心的正文，可切换到完整阅读查看全部内容。"}
-          </div>
+        {renderUnanchored}
+        {!expandSupport && fullPlacement.unanchored.some(hasAdditionalDepth) && (
+          <details className="course-reader__extra-reading">
+            <summary>补充活动</summary>
+            {fullPlacement.unanchored.filter(hasAdditionalDepth).map(renderAsset)}
+          </details>
+        )}
+        {modules.length === 0 && (
+          <div className="course-reader__content-empty" role="status">该知识点暂时没有可展示的正文。</div>
         )}
       </div>
 
-      {learningDesign && (
-        <LearningCompletionCard
-          design={learningDesign}
-          blocks={visibleBlocks}
-          allPoints={allPoints}
-          onOpenPoint={onOpenPoint}
-        />
-      )}
-
-      <div className="course-reader__reference-grid course-reader__reference-grid--textbook">
-        {(point.keyTerms?.length ?? 0) > 0 && <TagSection title="关键词" items={point.keyTerms ?? []} />}
-        {(point.prerequisites?.length ?? 0) > 0 && (
-          <ReferenceSection
-            title="前置知识"
-            references={point.prerequisites ?? []}
-            allPoints={allPoints}
-            onOpenPoint={onOpenPoint}
-          />
-        )}
-        {(point.related?.length ?? 0) > 0 && (
-          <ReferenceSection
-            title="相关知识"
-            references={point.related ?? []}
-            allPoints={allPoints}
-            onOpenPoint={onOpenPoint}
-          />
-        )}
-      </div>
-
-      {learningAssets.length === 0 && hasLegacyAnimation && point.animationType && (
-        <CourseAnimationFrame
-          courseId={course.id}
-          animationType={point.animationType}
-          pointTitle={point.title}
-          suggestion={point.animationSuggestion}
-          onAvailabilityChange={setAnimationAvailability}
-        />
-      )}
-
-      <PointNavigation
-        clusterTitle={cluster?.title ?? course.title}
-        previous={previous}
-        next={next}
-        position={positionInCluster}
-        total={clusterTotal}
-        usesCourseSequence={usesCourseSequence}
-        onOpenPoint={onOpenPoint}
-        footer
-      />
+      {learningDesign?.completion && <CompletionNotes completion={learningDesign.completion} />}
+      <ReadingReferences point={point} allPoints={allPoints} onOpenPoint={onOpenPoint} />
+      <ReadingActions {...props} />
     </article>
   );
+}
+
+function ReadingNotes({ design, showEditorialPolicy }: { design: TextbookLearningDesign; showEditorialPolicy: boolean }) {
+  const policy = showEditorialPolicy ? design.editorialPolicy : undefined;
+  if (!design.outcomes?.length && !design.estimatedMinutes && !policy) return null;
+  return (
+    <div className="course-reader__learning-overview is-outcomes-only">
+      {design.estimatedMinutes && <p>预计 {design.estimatedMinutes} 分钟</p>}
+      {design.outcomes && design.outcomes.length > 0 && (
+        <div className="course-reader__learning-outcomes">
+          <strong>学习目标</strong>
+          <ul>{design.outcomes.map((outcome, index) => <li key={outcome.id ?? index}>{outcome.text}</li>)}</ul>
+        </div>
+      )}
+      {policy && <p>{policy}</p>}
+    </div>
+  );
+}
+
+function CompletionNotes({ completion }: { completion: NonNullable<TextbookLearningDesign["completion"]> }) {
+  if (!completion.method && !completion.successCriteria?.length) return null;
+  return (
+    <details className="course-reader__reading-tools course-reader__completion-notes">
+      <summary>学习检查标准</summary>
+      {completion.method && <RichText content={completion.method} />}
+      {completion.successCriteria && completion.successCriteria.length > 0 && (
+        <ul>{completion.successCriteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul>
+      )}
+    </details>
+  );
+}
+
+function ModuleSources({ blocks }: { blocks: IndexedTextbookBlock[] }) {
+  const spans = new Map<string, ForestSourceSpan>();
+  for (const { block } of blocks) {
+    for (const span of block.provenance.sourceSpans ?? []) {
+      const key = JSON.stringify([span.materialId, span.page, span.lineStart, span.lineEnd]);
+      if (!spans.has(key)) spans.set(key, span);
+    }
+  }
+  if (spans.size === 0) return null;
+  return (
+    <ContentProvenanceDisclosure sourceSpans={[...spans.values()]} basedOnBlocks={[]}
+      isTextbook showTechnical={false} inline />
+  );
+}
+
+function learningAssetOutline(asset: TextbookLearningAsset): ArticleSection {
+  return { id: learningAssetDomId(asset), label: asset.title ?? learningAssetTypeLabel(asset.type) };
 }
 
 function TextbookContentBlockSection({
@@ -1146,12 +1011,14 @@ function TextbookContentBlockSection({
   allBlocks,
   viewMode,
   nestedHeading,
+  hideHeading,
 }: {
   block: TextbookContentBlock;
   sourceIndex: number;
   allBlocks: TextbookContentBlock[];
   viewMode: TextbookReaderView;
   nestedHeading: boolean;
+  hideHeading: boolean;
 }) {
   const isTextbook = block.provenance.origin === "textbook";
   const title = viewMode === "learning"
@@ -1164,7 +1031,7 @@ function TextbookContentBlockSection({
     ? splitTextbookExerciseReference(normalizedMarkdown)
     : null;
   const sourceSpans = block.provenance.sourceSpans ?? [];
-  const basedOnBlocks: ContentBlockReference[] = block.provenance.origin === "model"
+  const basedOnBlocks: ContentBlockReference[] = viewMode !== "learning" && block.provenance.origin === "model"
     ? block.provenance.basedOnBlockIds.map((id) => {
         const sourceIndex = allBlocks.findIndex((candidate) => candidate.id === id);
         const source = sourceIndex >= 0 ? allBlocks[sourceIndex] : undefined;
@@ -1188,22 +1055,22 @@ function TextbookContentBlockSection({
       data-content-kind={block.kind}
       data-learning-depth={block.depth}
     >
-      <header className="course-reader__content-block-head">
+      {!hideHeading && <header className="course-reader__content-block-head">
         <div>
-          {semanticCard && (
+          {viewMode !== "learning" && semanticCard && (
             <span className="course-reader__kind-badge">{textbookContentBlockKindLabel(block.kind)}</span>
           )}
-          {block.depth && block.depth !== "core" && (
+          {viewMode !== "learning" && block.depth && block.depth !== "core" && (
             <span className="course-reader__depth-badge">{formatLearningDepth(block.depth)}</span>
           )}
           {viewMode !== "learning" && (
             <span className={`course-reader__provenance-badge ${isTextbook ? "is-textbook" : "is-model"}`}>
-              {isTextbook ? "教材依据" : "课程补充"}
+              {isTextbook ? "材料依据" : "课程补充"}
             </span>
           )}
           {viewMode === "audit" && block.provenance.origin === "textbook" && (
             <span className="course-reader__representation-badge">
-              {block.provenance.representation === "quote" ? "教材原文引用" : "教材内容转述"}
+              {block.provenance.representation === "quote" ? "原文引用" : "材料转述"}
             </span>
           )}
           {viewMode === "audit" && !semanticCard && (
@@ -1211,7 +1078,7 @@ function TextbookContentBlockSection({
           )}
         </div>
         <Heading>{title}</Heading>
-      </header>
+      </header>}
       <RichText
         content={exerciseContent?.prompt ?? normalizedMarkdown}
         className="course-reader__content-block-markdown"
@@ -1242,13 +1109,11 @@ function LearningAssetSection({
   courseId,
   pointTitle,
   viewMode,
-  onAvailabilityChange,
 }: {
   asset: TextbookLearningAsset;
   courseId: string;
   pointTitle: string;
   viewMode: TextbookReaderView;
-  onAvailabilityChange: (availability: AnimationAvailability) => void;
 }) {
   const sectionId = learningAssetDomId(asset);
   if (asset.type === "quantization-lab") {
@@ -1280,19 +1145,30 @@ function LearningAssetSection({
         pointTitle={pointTitle}
         sectionId={sectionId}
         heading={asset.title ?? learningAssetTypeLabel(asset.type)}
-        suggestion={asset.learningPurpose ?? asset.caption ?? asset.fallback?.markdown}
-        onAvailabilityChange={onAvailabilityChange}
+        caption={asset.caption ?? asset.learningPurpose}
+        suggestion={asset.fallback?.markdown ?? asset.learningPurpose ?? asset.caption}
+        showUnavailable
       />
     );
   }
+  const isCheck = ["exercise", "formative-check", "ordering-check"].includes(asset.type);
+  const fallback = asset.fallback?.markdown ?? "";
+  const exercise = isCheck ? splitTextbookExerciseReference(normalizeTextbookMarkdown(fallback)) : { prompt: fallback };
+  const configuredPrompt = typeof asset.config?.prompt === "string" ? asset.config.prompt : undefined;
+  const prompt = exercise.prompt || configuredPrompt || asset.learningPurpose;
   return (
-    <section id={sectionId} className="course-reader__learning-asset-card course-reader__anchored-section">
+    <section id={sectionId} className={`course-reader__learning-asset-card course-reader__anchored-section${isCheck ? " is-self-check" : ""}`}>
       <header>
-        <span><Sparkles aria-hidden="true" size={14} />{learningAssetTypeLabel(asset.type)}</span>
-        <h3>{asset.title ?? "学习活动"}</h3>
+        <h3>{asset.title ?? learningAssetTypeLabel(asset.type)}</h3>
       </header>
-      {asset.learningPurpose && <RichText content={asset.learningPurpose} />}
-      {asset.fallback?.markdown && <RichText content={asset.fallback.markdown} />}
+      {prompt && <RichText content={prompt} />}
+      {exercise.reference && (
+        <details className="course-reader__exercise-reference">
+          <summary><span>查看参考答案</span><ChevronDown aria-hidden="true" size={15} /></summary>
+          <RichText content={exercise.reference} />
+        </details>
+      )}
+      {viewMode === "audit" && asset.learningPurpose && exercise.prompt && <RichText content={asset.learningPurpose} />}
       {asset.caption && <RichText content={asset.caption} />}
       {viewMode === "audit" && asset.grounding && (
         <p className="course-reader__asset-grounding">
@@ -1308,14 +1184,16 @@ function ContentProvenanceDisclosure({
   basedOnBlocks,
   isTextbook,
   showTechnical,
+  inline = false,
 }: {
   sourceSpans: ForestSourceSpan[];
   basedOnBlocks: ContentBlockReference[];
   isTextbook: boolean;
   showTechnical: boolean;
+  inline?: boolean;
 }) {
   const sourceCountLabel = [
-    sourceSpans.length > 0 ? `${sourceSpans.length} 处教材定位` : "",
+    sourceSpans.length > 0 ? `${sourceSpans.length} 处定位` : "",
     basedOnBlocks.length > 0 ? `${basedOnBlocks.length} 个依据块` : "",
   ].filter(Boolean).join(" · ");
 
@@ -1329,23 +1207,23 @@ function ContentProvenanceDisclosure({
   };
 
   return (
-    <details className="course-reader__source-disclosure">
+    <details className={`course-reader__source-disclosure${inline ? " course-reader__inline-source" : ""}`}>
       <summary>
-        <span>{isTextbook ? "查看教材来源定位" : "查看模型扩展依据"}</span>
-        <small>{sourceCountLabel}</small>
+        <span>{inline ? "材料出处" : isTextbook ? "查看材料出处" : "查看补充依据"}</span>
+        {!inline && <small>{sourceCountLabel}</small>}
         <ChevronDown aria-hidden="true" size={15} />
       </summary>
       <div>
         {basedOnBlocks.length > 0 && (
           <div className="course-reader__based-on-blocks">
-            <strong>扩展内容基于以下教材内容</strong>
+            <strong>补充内容引用的原始材料</strong>
             <div>
               {basedOnBlocks.map((source) => source.domId ? (
                 <button
                   type="button"
                   key={source.id}
                   onClick={() => jumpToBlock(source.domId!)}
-                  title="跳转到对应教材依据"
+                  title="跳转到对应材料依据"
                 >
                   {source.label}
                 </button>
@@ -1613,20 +1491,8 @@ function QuestionReadingArticle({
   );
 }
 
-function LegacyReadingArticle({
-  point,
-  cluster,
-  course,
-  allPoints,
-  previous,
-  next,
-  positionInCluster,
-  clusterTotal,
-  usesCourseSequence,
-  headingRef,
-  scrollRootRef,
-  onOpenPoint,
-}: ReadingArticleProps) {
+function LegacyReadingArticle(props: ReadingArticleProps) {
+  const { point, course, onOutlineChange } = props;
   const hasDeclaredAnimation = Boolean(point.animationType && point.animationType !== "none");
   const [animationAvailability, setAnimationAvailability] = useState<AnimationAvailability>(
     hasDeclaredAnimation ? "checking" : "unavailable",
@@ -1643,14 +1509,6 @@ function LegacyReadingArticle({
     animationAvailability === "unavailable" ? point.animationSuggestion : null,
   ].filter((item): item is string => Boolean(item?.trim()));
   const hasVisualGuide = visualNotes.length > 0 || Boolean(point.visual?.type);
-  const expressionTags = [
-    point.difficulty || null,
-    point.kind ? formatPointKind(point.kind) : null,
-    point.role ? formatPointRole(point.role) : null,
-    point.formula ? "含公式" : null,
-    hasVisualGuide ? "图示说明" : null,
-    animationAvailability === "available" ? "交互演示" : null,
-  ].filter((tag): tag is string => Boolean(tag));
   const hasVideoClips = Boolean(point.videoClips?.length);
   const sections = useMemo<ArticleSection[]>(() => [
     hasVideoClips ? COURSE_VIDEO_SECTION : null,
@@ -1686,108 +1544,17 @@ function LegacyReadingArticle({
     point.qa?.length,
     pros.length,
   ]);
-  const [activeSectionId, setActiveSectionId] = useState(sections[0]?.id ?? "");
-
   useEffect(() => {
     setAnimationAvailability(hasDeclaredAnimation ? "checking" : "unavailable");
   }, [hasDeclaredAnimation, point.id]);
 
   useEffect(() => {
-    setActiveSectionId(sections[0]?.id ?? "");
-    const root = scrollRootRef.current;
-    if (!root || sections.length === 0) return;
-    let frame = 0;
-    const update = () => {
-      frame = 0;
-      const rootTop = root.getBoundingClientRect().top;
-      let current = sections[0]?.id ?? "";
-      for (const section of sections) {
-        const element = document.getElementById(section.id);
-        if (!element) continue;
-        if (element.getBoundingClientRect().top - rootTop <= 180) current = section.id;
-        else break;
-      }
-      setActiveSectionId(current);
-    };
-    const onScroll = () => {
-      if (frame) return;
-      frame = window.requestAnimationFrame(update);
-    };
-    update();
-    root.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      root.removeEventListener("scroll", onScroll);
-      if (frame) window.cancelAnimationFrame(frame);
-    };
-  }, [point.id, scrollRootRef, sections]);
-
-  const scrollToSection = (section: ArticleSection) => {
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const target = document.getElementById(section.id);
-    const root = scrollRootRef.current;
-    if (!target || !root) return;
-    target.tabIndex = -1;
-    if (!target.hasAttribute("aria-label")) target.setAttribute("aria-label", section.label);
-    root.scrollTo({
-      top: Math.max(
-        0,
-        root.scrollTop + target.getBoundingClientRect().top - root.getBoundingClientRect().top - 72,
-      ),
-      behavior: reducedMotion ? "auto" : "smooth",
-    });
-    setActiveSectionId(section.id);
-    window.requestAnimationFrame(() => target.focus({ preventScroll: true }));
-  };
+    onOutlineChange({ pointId: point.id, sections });
+  }, [onOutlineChange, point.id, sections]);
 
   return (
     <article className="course-reader__article">
-      <PointNavigation
-        clusterTitle={cluster?.title ?? course.title}
-        previous={previous}
-        next={next}
-        position={positionInCluster}
-        total={clusterTotal}
-        usesCourseSequence={usesCourseSequence}
-        onOpenPoint={onOpenPoint}
-      />
-
-      <header className="course-reader__heading">
-        <div className="course-reader__tags">
-          <span>{cluster?.title ?? course.title}</span>
-          {point.subtitle && point.subtitle !== cluster?.title && <span>{point.subtitle}</span>}
-          {expressionTags.map((tag) => <span key={tag}>{tag}</span>)}
-          {point.yearIntroduced && <span>{point.yearIntroduced} 年提出</span>}
-        </div>
-        <h1 ref={headingRef} id="course-point-title" tabIndex={-1}>{point.title}</h1>
-        {point.shortSummary && <RichText content={point.shortSummary} className="course-reader__summary" />}
-        <div className="course-reader__heading-meta" aria-label="知识点学习信息">
-          <span>{usesCourseSequence ? "学习路径" : "本簇"}第 {Math.max(positionInCluster, 1)} / {clusterTotal || 1} 点</span>
-          {typeof point.importance === "number" && (
-            <span>学习权重 {Math.round(Math.min(1, Math.max(0, point.importance)) * 100)}%</span>
-          )}
-          <span>{sections.length} 个内容模块</span>
-        </div>
-      </header>
-
-      {sections.length > 1 && (
-        <nav className="course-reader__article-toc" aria-label="本文内容目录">
-          <span><ListTree aria-hidden="true" size={14} />本文内容</span>
-          <div>
-            {sections.map((section) => (
-              <button
-                type="button"
-                key={section.id}
-                className={activeSectionId === section.id ? "is-current" : ""}
-                aria-current={activeSectionId === section.id ? "location" : undefined}
-                onClick={() => scrollToSection(section)}
-              >
-                {section.label}
-              </button>
-            ))}
-          </div>
-        </nav>
-      )}
-
+      <ReadingHeading {...props} />
       <CourseVideoClips key={point.id} courseId={course.id} clips={point.videoClips} />
 
       {hasDistinctCoreIdea && point.coreIdea && (
@@ -1811,27 +1578,6 @@ function LegacyReadingArticle({
         <VisualGuide point={point} notes={visualNotes} />
       )}
 
-      <div className="course-reader__reference-grid">
-        {(point.keyTerms?.length ?? 0) > 0 && <TagSection title="关键词" items={point.keyTerms ?? []} />}
-        {(point.prerequisites?.length ?? 0) > 0 && (
-          <ReferenceSection
-            title="前置知识"
-            references={point.prerequisites ?? []}
-            allPoints={allPoints}
-            onOpenPoint={onOpenPoint}
-          />
-        )}
-        {(point.related?.length ?? 0) > 0 && (
-          <ReferenceSection
-            title="相关知识"
-            references={point.related ?? []}
-            allPoints={allPoints}
-            onOpenPoint={onOpenPoint}
-          />
-        )}
-        {(point.aliases?.length ?? 0) > 0 && <TagSection title="别名与关联称呼" items={point.aliases ?? []} muted />}
-      </div>
-
       {point.formula && (
         <section id="section-formula" className="course-reader__section course-reader__section--formula course-reader__anchored-section">
           <h2>关键公式</h2>
@@ -1842,7 +1588,7 @@ function LegacyReadingArticle({
       )}
 
       <ListSection id="section-principles" title="基本原理" items={point.principles} />
-      <ListSection id="section-applications" title="典型应用" items={point.applications} cards />
+      <ListSection id="section-applications" title="典型应用" items={point.applications} />
       <ListSection id="section-comparisons" title="相关对比" items={point.comparisons} />
 
       {(point.intuition || point.history) && (
@@ -1903,16 +1649,8 @@ function LegacyReadingArticle({
         <TextSection id="section-coda" title="延伸思考" content={point.ideologicalElement} />
       )}
 
-      <PointNavigation
-        clusterTitle={cluster?.title ?? course.title}
-        previous={previous}
-        next={next}
-        position={positionInCluster}
-        total={clusterTotal}
-        usesCourseSequence={usesCourseSequence}
-        onOpenPoint={onOpenPoint}
-        footer
-      />
+      <ReadingReferences {...props} />
+      <ReadingActions {...props} />
     </article>
   );
 }
@@ -1971,17 +1709,21 @@ function CourseAnimationFrame({
   animationType,
   pointTitle,
   suggestion,
+  caption = suggestion,
   sectionId = "section-animation",
   heading = "交互演示",
+  showUnavailable = false,
   onAvailabilityChange,
 }: {
   courseId: string;
   animationType: string;
   pointTitle: string;
   suggestion?: string;
+  caption?: string;
   sectionId?: string;
   heading?: string;
-  onAvailabilityChange: (availability: AnimationAvailability) => void;
+  showUnavailable?: boolean;
+  onAvailabilityChange?: (availability: AnimationAvailability) => void;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [status, setStatus] = useState<"checking" | "loading" | "ready" | "unavailable" | "error">("checking");
@@ -1993,7 +1735,7 @@ function CourseAnimationFrame({
     const controller = new AbortController();
     setStatus("checking");
     setHeight(560);
-    onAvailabilityChange("checking");
+    onAvailabilityChange?.("checking");
     void fetch(`${courseApi}/animations/manifest`, {
       cache: "no-store",
       signal: controller.signal,
@@ -2001,7 +1743,7 @@ function CourseAnimationFrame({
       .then(async (response) => {
         if (response.status === 404) {
           setStatus("unavailable");
-          onAvailabilityChange("unavailable");
+          onAvailabilityChange?.("unavailable");
           return;
         }
         if (!response.ok) throw new Error(`动画清单请求失败（${response.status}）`);
@@ -2011,13 +1753,13 @@ function CourseAnimationFrame({
           (item) => isRecord(item) && item.type === animationType,
         );
         setStatus(available ? "loading" : "unavailable");
-        onAvailabilityChange(available ? "available" : "unavailable");
+        onAvailabilityChange?.(available ? "available" : "unavailable");
       })
       .catch((reason: unknown) => {
         if (reason instanceof DOMException && reason.name === "AbortError") return;
         if (import.meta.env.DEV) console.warn("课程动画清单加载失败", reason);
         setStatus("error");
-        onAvailabilityChange("unavailable");
+        onAvailabilityChange?.("unavailable");
       });
     return () => controller.abort();
   }, [animationType, attempt, courseApi, onAvailabilityChange]);
@@ -2029,11 +1771,11 @@ function CourseAnimationFrame({
       if (event.data.kind === "resize" && typeof event.data.height === "number" && Number.isFinite(event.data.height)) {
         setHeight(Math.min(1200, Math.max(320, Math.ceil(event.data.height) + 4)));
         setStatus("ready");
-        onAvailabilityChange("available");
+        onAvailabilityChange?.("available");
       } else if (event.data.kind === "error") {
         if (import.meta.env.DEV) console.warn("课程动画运行失败", event.data.message);
         setStatus("error");
-        onAvailabilityChange("unavailable");
+        onAvailabilityChange?.("unavailable");
       }
     };
     window.addEventListener("message", receiveRuntimeMessage);
@@ -2045,12 +1787,12 @@ function CourseAnimationFrame({
     const timer = window.setTimeout(() => {
       if (import.meta.env.DEV) console.warn("课程动画启动超时", animationType);
       setStatus("error");
-      onAvailabilityChange("unavailable");
+      onAvailabilityChange?.("unavailable");
     }, 10_000);
     return () => window.clearTimeout(timer);
   }, [onAvailabilityChange, status]);
 
-  if (status === "unavailable") return null;
+  if (status === "unavailable" && !showUnavailable) return null;
   if (status === "checking") {
     return (
       <section id={sectionId} className="course-reader__animation course-reader__animation--loading course-reader__anchored-section" aria-busy="true">
@@ -2059,18 +1801,18 @@ function CourseAnimationFrame({
       </section>
     );
   }
-  if (status === "error") {
+  if (status === "error" || status === "unavailable") {
     return (
       <section id={sectionId} className="course-reader__animation course-reader__animation--error course-reader__anchored-section" role="status">
         <AlertTriangle aria-hidden="true" size={18} />
         <div>
           <strong>交互演示暂时无法加载</strong>
-          <span>正文与图示说明仍可正常阅读。</span>
+          {suggestion && <RichText content={suggestion} />}
         </div>
-        <button type="button" onClick={() => setAttempt((current) => current + 1)}>
+        {status === "error" && <button type="button" onClick={() => setAttempt((current) => current + 1)}>
           <RefreshCw aria-hidden="true" size={14} />
           重试
-        </button>
+        </button>}
       </section>
     );
   }
@@ -2091,7 +1833,7 @@ function CourseAnimationFrame({
         referrerPolicy="no-referrer"
         style={{ height }}
       />
-      {suggestion && <figcaption><RichText content={suggestion} /></figcaption>}
+      {caption && <figcaption><RichText content={caption} /></figcaption>}
     </figure>
   );
 }
@@ -2130,6 +1872,7 @@ function RichText({ content, className = "" }: { content: string; className?: st
 }
 
 function TagSection({ title, items, muted = false }: { title: string; items: string[]; muted?: boolean }) {
+  if (!items.length) return null;
   return (
     <section className={`course-reader__tag-section ${muted ? "is-muted" : ""}`}>
       <h2>{title}</h2>
@@ -2149,6 +1892,7 @@ function ReferenceSection({
   allPoints: ForestPoint[];
   onOpenPoint: (point: ForestPoint) => void;
 }) {
+  if (!references.length) return null;
   const resolveReference = (reference: string) => allPoints.find(
     (candidate) => candidate.id === reference || candidate.title === reference,
   ) ?? null;
@@ -2249,14 +1993,12 @@ function textbookBlockDomId(block: TextbookContentBlock, sourceIndex: number): s
   return `section-textbook-content-${sourceIndex}-${safeId || "block"}`;
 }
 
-function textbookModuleDomId(module: TextbookReadingModule, moduleIndex: number): string {
-  const safeId = module.id.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
-  return `section-learning-module-${moduleIndex}-${safeId || "module"}`;
+function textbookModuleDomId(module: TextbookReadingModule): string {
+  return `section-learning-module-${module.blocks[0]?.sourceIndex ?? 0}`;
 }
 
 function learningAssetDomId(asset: TextbookLearningAsset): string {
-  const safeId = asset.id.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
-  return `section-learning-asset-${safeId || "asset"}`;
+  return `section-learning-asset-${encodeURIComponent(asset.id)}`;
 }
 
 function learningBlockTitle(block: TextbookContentBlock): string {
@@ -2279,19 +2021,10 @@ function isSemanticCardKind(kind: TextbookContentBlockKind): boolean {
 function readerViewDescription(view: TextbookReaderView): string {
   const descriptions: Record<TextbookReaderView, string> = {
     learning: "按教学模块连续阅读",
-    comparison: "显示教材依据与课程补充",
+    comparison: "显示原始材料依据与课程补充",
     audit: "展开可核验的来源信息",
   };
   return descriptions[view];
-}
-
-function formatAdaptationLevel(level: NonNullable<TextbookLearningDesign["adaptationLevel"]>): string {
-  const labels: Record<NonNullable<TextbookLearningDesign["adaptationLevel"]>, string> = {
-    faithful: "忠实编排",
-    balanced: "平衡重编",
-    "teaching-first": "教学优先重编",
-  };
-  return labels[level];
 }
 
 function formatLearningDepth(depth: TextbookLearningDepth): string {
@@ -2303,22 +2036,6 @@ function formatLearningDepth(depth: TextbookLearningDepth): string {
   return labels[depth];
 }
 
-function formatLearningModuleRole(role: string): string {
-  const labels: Record<string, string> = {
-    orientation: "问题导入",
-    "mental-model": "心智模型",
-    explanation: "理解",
-    formalization: "正式模型",
-    "worked-example": "例题推演",
-    application: "应用",
-    decision: "设计取舍",
-    diagnosis: "诊断与纠错",
-    assessment: "练习",
-    closure: "总结与衔接",
-  };
-  return labels[role] ?? role;
-}
-
 function learningAssetTypeLabel(type: string): string {
   const labels: Record<string, string> = {
     animation: "动画演示",
@@ -2327,38 +2044,10 @@ function learningAssetTypeLabel(type: string): string {
     "step-diagram": "分步图解",
     figure: "图示",
     exercise: "互动练习",
+    "formative-check": "随堂自测",
+    "ordering-check": "流程自测",
   };
   return labels[type] ?? "学习活动";
-}
-
-function formatPointOrigin(origin: NonNullable<ForestPoint["origin"]>): string {
-  const labels: Record<NonNullable<ForestPoint["origin"]>, string> = {
-    textbook: "教材知识点",
-    "llm-extension": "模型扩展知识点",
-    user: "用户添加知识点",
-  };
-  return labels[origin];
-}
-
-function formatPointKind(kind: string): string {
-  const labels: Record<string, string> = {
-    concept: "概念",
-    method: "方法",
-    theorem: "定理",
-    skill: "技能",
-    tool: "工具",
-    practice: "实践",
-  };
-  return labels[kind] ?? kind;
-}
-
-function formatPointRole(role: string): string {
-  const labels: Record<string, string> = {
-    trunk: "主干知识",
-    branch: "分支知识",
-    leaf: "拓展知识",
-  };
-  return labels[role] ?? role;
 }
 
 function formatVisualType(type: string): string {

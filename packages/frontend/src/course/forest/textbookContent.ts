@@ -147,7 +147,7 @@ export function textbookContentBlockKindLabel(kind: TextbookContentBlockKind): s
 
 /** Splits an exercise's final reference path so learners can attempt it first. */
 export function splitTextbookExerciseReference(markdown: string): { prompt: string; reference?: string } {
-  const marker = /(?:^|\n)(?:\*\*)?参考路径[：:](?:\*\*)?[ \t]*/gu;
+  const marker = /(?:(?:^|\n)[ \t]*(?:\*\*)?参考路径|(?:\*\*)?参考答案)(?:\*\*)?[：:](?:\*\*)?[ \t]*/gu;
   let lastMatch: RegExpExecArray | null = null;
   for (let match = marker.exec(markdown); match; match = marker.exec(markdown)) lastMatch = match;
   if (!lastMatch || lastMatch.index === undefined) return { prompt: markdown };

@@ -333,12 +333,21 @@ function loadTextbookEvidenceContext(workspace, manifest) {
         .filter((point) => isRecord(point) && typeof point.id === 'string')
         .map((point) => [point.id, point]),
     );
+    const chaptersById = new Map(
+      (Array.isArray(plan.clusters) ? plan.clusters : [])
+        .filter((cluster) => isRecord(cluster) && typeof cluster.id === 'string'
+          && typeof cluster.title === 'string')
+        .map(({ id, title }) => [id, { id, title }]),
+    );
+    const chaptersByPointId = new Map();
     const anchors = new Map();
     for (const [pointId, point] of planById) {
       const anchor = Array.isArray(point.sourcePointIds)
         ? point.sourcePointIds[0]
         : null;
       if (typeof anchor === 'string') anchors.set(pointId, anchor);
+      const chapter = chaptersById.get(Array.isArray(point.clusterIds) ? point.clusterIds[0] : null);
+      if (chapter) chaptersByPointId.set(pointId, chapter);
     }
     const evidenceById = new Map();
     for (const evidence of Array.isArray(manifest.pointEvidence) ? manifest.pointEvidence : []) {
@@ -350,6 +359,7 @@ function loadTextbookEvidenceContext(workspace, manifest) {
       documentId: binding.textbook_document_id,
       markdownPath,
       anchors,
+      chaptersByPointId,
       planById,
       evidenceById,
       usesTextbookContentV2: manifest.generation.contentContract === TEXTBOOK_CONTENT_SCHEMA,
@@ -388,10 +398,14 @@ function loadTextbookEvidenceContext(workspace, manifest) {
   const anchors = new Map();
   const learningGoals = new Map();
   const chapterGoals = new Map();
+  const chaptersByPointId = new Map();
   for (const chapter of Array.isArray(outline.chapters) ? outline.chapters : []) {
-    const chapterGoal = teachingContext?.chapter_goals[chapter?.id];
-    for (const point of Array.isArray(chapter?.points) ? chapter.points : []) {
+    if (!isRecord(chapter) || typeof chapter.id !== 'string' || typeof chapter.title !== 'string') continue;
+    const chapterGoal = teachingContext?.chapter_goals[chapter.id];
+    const chapterInfo = { id: chapter.id, title: chapter.title };
+    for (const point of Array.isArray(chapter.points) ? chapter.points : []) {
       if (!isRecord(point) || typeof point.id !== 'string') continue;
+      chaptersByPointId.set(point.id, chapterInfo);
       if (typeof point.anchor_point_id === 'string') {
         anchors.set(point.id, point.anchor_point_id);
       }
@@ -415,6 +429,7 @@ function loadTextbookEvidenceContext(workspace, manifest) {
     anchors,
     learningGoals,
     chapterGoals,
+    chaptersByPointId,
     teachingContext,
     evidenceById,
     usesTextbookContentV2: (
@@ -645,6 +660,16 @@ function prepareContentTasks(workspace, concurrency) {
   const contracts = contentContracts(manifest);
   assertContractFiles(workspace, contracts);
   const evidenceContext = loadTextbookEvidenceContext(workspace, manifest);
+  // Use the reviewed reading order and chapter assignment, without sharing another point's evidence.
+  const chapterContexts = new Map();
+  for (const { id, title, shortSummary } of index.points) {
+    const chapter = evidenceContext?.chaptersByPointId.get(id);
+    if (!chapter) continue;
+    if (!chapterContexts.has(chapter.id)) {
+      chapterContexts.set(chapter.id, { ...chapter, points: [] });
+    }
+    chapterContexts.get(chapter.id).points.push({ id, title, shortSummary });
+  }
   const scope = {
     ...manifest.subject,
     evidenceMode: manifest.generation.evidenceMode,
@@ -701,6 +726,8 @@ function prepareContentTasks(workspace, concurrency) {
     };
     if (evidenceContext) {
       task.evidence = buildPointEvidence(evidenceContext, point.id);
+      const chapter = evidenceContext.chaptersByPointId.get(point.id);
+      if (chapter) task.chapter = chapterContexts.get(chapter.id);
     } else if (manifest.generation.evidenceMode === 'researched') {
       task.sourceEvidence = buildResearchSourceEvidence(manifest, point.id);
     }

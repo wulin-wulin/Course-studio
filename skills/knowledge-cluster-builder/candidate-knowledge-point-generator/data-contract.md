@@ -241,9 +241,9 @@ aliases/intuition/misconceptions/history/yearIntroduced/prosCons/qa/visualType/v
 - `teaching-first`：可按学习任务重建叙事，合并或拆分教材讲解，并把教材段落移动到最有助于理解的
   模块中，但仍须完整覆盖证据范围并遵守相同事实边界。
 
-正文采用“通用学习骨架 + 知识类型模板”，通常按复杂度使用 4–7 个 modules，不把某个样例的栏目
-复制到整门课程。outcomes 由阅读页顶部统一呈现，blocks 不再重复完整目标列表。`estimatedMinutes`
-按正文阅读、公式与表格理解、互动活动和练习作答的总负担估算。
+正文按本点实际讲解选择 modules，最少一个。模块和块标题描述具体内容，来源由 provenance 记录。
+outcomes 由阅读页统一呈现，blocks 不再重复完整目标列表。`estimatedMinutes` 按正文阅读、公式与
+表格理解、互动活动和练习作答的总负担估算。
 
 `primaryPattern` 记录真正采用的类型化教学模式：概念解释围绕定义、边界和正反例；定量机理围绕
 变量、单位、假设、推导、算例和参数实验；操作流程围绕前置条件、步骤、分支、错误恢复和检查表；
@@ -276,7 +276,7 @@ aliases/intuition/misconceptions/history/yearIntroduced/prosCons/qa/visualType/v
       "modules": [
         {
           "id": "concept-and-transfer",
-          "title": "定义、直觉与迁移",
+          "title": "节点如何连接",
           "role": "worked-example",
           "outcomeRefs": ["explain-linked-list", "apply-linked-list"],
           "order": 0
@@ -294,7 +294,7 @@ aliases/intuition/misconceptions/history/yearIntroduced/prosCons/qa/visualType/v
         "moduleId": "concept-and-transfer",
         "depth": "core",
         "kind": "definition",
-        "title": "教材定义",
+        "title": "节点与后继引用",
         "markdown": "链表由一组通过链接关系组织的节点构成。",
         "provenance": {
           "origin": "textbook",
@@ -318,7 +318,7 @@ aliases/intuition/misconceptions/history/yearIntroduced/prosCons/qa/visualType/v
         "moduleId": "concept-and-transfer",
         "depth": "support",
         "kind": "example",
-        "title": "补充直觉",
+        "title": "把节点想成挂接的车厢",
         "markdown": "可以把节点想成通过挂钩连接的车厢。",
         "provenance": {
           "origin": "model",

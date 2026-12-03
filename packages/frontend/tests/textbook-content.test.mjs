@@ -310,6 +310,14 @@ test("exercise reference paths are separated only at the final marker", () => {
     contentContract.splitTextbookExerciseReference("这里只是提到参考路径，不应拆分。"),
     { prompt: "这里只是提到参考路径，不应拆分。" },
   );
+  assert.deepEqual(
+    contentContract.splitTextbookExerciseReference("哪些步骤需要人工确认？ **参考答案**：发送前需要确认。"),
+    { prompt: "哪些步骤需要人工确认？", reference: "发送前需要确认。" },
+  );
+  assert.deepEqual(
+    contentContract.splitTextbookExerciseReference("参考答案：先核实来源。"),
+    { prompt: "", reference: "先核实来源。" },
+  );
 });
 
 test("textbook Markdown repairs generated literal paragraph breaks conservatively", () => {

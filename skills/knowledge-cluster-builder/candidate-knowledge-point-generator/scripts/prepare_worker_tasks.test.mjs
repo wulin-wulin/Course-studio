@@ -201,6 +201,7 @@ test('为全部知识点生成任务包，计划只调度成对 {} 占位点，�
   });
   assert.equal(task.registryPath, `${TASKS_REL}/registry.json`);
   assert.equal('evidence' in task, false);
+  assert.equal('chapter' in task, false);
   assert.equal(
     readText(session.tasksRoot, 'content/terminal-condition.json'),
     `${JSON.stringify(task, null, 2)}\n`,
@@ -244,6 +245,13 @@ test('教材 v2 任务包按 pointEvidence 顺序注入 ref 证据且不含哈�
   const session = createWorkerSession(t);
   writePlaceholders(session.contentRoot, POINT_IDS);
   const manifest = configureTextbookSession(session);
+  const outline = readJson(session.courseRoot, 'textbook-outline.json');
+  outline.chapters.push({
+    id: 'chapter-2', title: '退出条件', order: 1, points: [outline.chapters[0].points.pop()],
+  });
+  writeJson(session.courseRoot, 'textbook-outline.json', outline);
+  const index = readJson(session.contentRoot, 'src/data/index.json');
+  const summaries = index.points.map(({ id, title, shortSummary }) => ({ id, title, shortSummary }));
 
   const summary = prepareContent(session);
   assert.equal(summary.pending, 3);
@@ -252,6 +260,9 @@ test('教材 v2 任务包按 pointEvidence 顺序注入 ref 证据且不含哈�
   assert.equal(extension.scope.evidenceMode, 'textbook-grounded');
   assert.equal(extension.scope.contentContract, 'textbook-content/2.0');
   assert.equal(extension.contracts.at(-1), `${SKILL_ROOT}/schemas/textbook-content.schema.json`);
+  assert.deepEqual(extension.chapter, {
+    id: 'chapter-1', title: '状态机', points: summaries.slice(0, 2),
+  });
   assert.deepEqual(extension.evidence, {
     origin: 'llm-extension',
     anchorPointId: 'input-state',
@@ -268,10 +279,12 @@ test('教材 v2 任务包按 pointEvidence 顺序注入 ref 证据且不含哈�
   assert.ok(extension.forbidden.includes(`pipeline/${COURSE_ID}/textbook-outline.json`));
 
   const first = readJson(session.tasksRoot, 'content/input-state.json');
+  assert.deepEqual(first.chapter, extension.chapter);
   assert.equal('anchorPointId' in first.evidence, false);
   assert.deepEqual(first.evidence.spans[0].assetRefs, ['images/state.png']);
 
   const last = readJson(session.tasksRoot, 'content/terminal-condition.json');
+  assert.deepEqual(last.chapter, { id: 'chapter-2', title: '退出条件', points: summaries.slice(2) });
   assert.deepEqual(
     last.evidence.spans.map((span) => span.ref),
     ['block-005', 'block-006+block-007'],
@@ -305,6 +318,7 @@ test('PPTX 任务包从带摘要的只读上下文取得课程主线、章节与
   prepareContent(session);
   const first = readJson(session.tasksRoot, 'content/input-state.json');
   assert.equal(first.evidence.learningGoal, '从输入推导状态转换');
+  assert.deepEqual(first.chapter.points.map(({ id }) => id), POINT_IDS);
   assert.deepEqual(first.evidence.teachingContext, {
     courseGoal: context.course_goal,
     throughline: context.throughline,
@@ -331,11 +345,16 @@ test('培养方案辅助任务从 guided binding 读取教材且允许 gap 空 s
   writeJson(session.courseRoot, 'curriculum-guided-plan.json', {
     schema_version: 'curriculum-guided-plan/1.0',
     course: { id: COURSE_ID, title: '状态机' },
+    clusters: [
+      { id: 'state', title: '状态', pointIds: POINT_IDS.slice(0, 2) },
+      { id: 'terminal', title: '结束', pointIds: POINT_IDS.slice(1) },
+    ],
     points: index.points.map((point, order) => ({
       id: point.id,
       title: point.title,
       order,
       sourcePointIds: order === 1 ? [] : [point.id],
+      clusterIds: [['state'], ['state', 'terminal'], ['terminal']][order],
       requirementRefs: order === 1 ? ['req-transition'] : [],
       changeReason: order === 1 ? '大纲要求补充' : '保留教材点',
     })),
@@ -355,6 +374,8 @@ test('培养方案辅助任务从 guided binding 读取教材且允许 gap 空 s
   assert.deepEqual(gap.evidence.spans, []);
   assert.deepEqual(gap.evidence.requirementRefs, ['req-transition']);
   assert.equal(gap.evidence.changeReason, '大纲要求补充');
+  assert.equal(gap.chapter.id, 'state');
+  assert.deepEqual(gap.chapter.points.map(({ id }) => id), POINT_IDS.slice(0, 2));
   assert.equal(gap.evidence.markdownPath, markdownPath);
   assert.ok(gap.forbidden.includes(`pipeline/${COURSE_ID}/curriculum-guided-plan.json`));
 });

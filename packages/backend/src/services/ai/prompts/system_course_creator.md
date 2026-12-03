@@ -69,17 +69,15 @@ G2 通过后，G6 必须读取已签名的 `curriculum-guided-plan.json`，以�
   教材仍约束事实、定义、公式、数值、适用条件、边界和完整覆盖；模型补充若与教材冲突必须修正，
   不得用固定 token 百分比代替这些允许/禁止动作与覆盖校验。`editorialPolicy` 用一句话记录本点采用的
   教学重编原则，来源审计仍完全由 block provenance 负责。
-- 内容组织采用“通用学习骨架 + 知识类型模板”：保留问题导入、核心理解、应用活动、达成检查和
-  下一点桥接，再按概念解释、定量机理、操作流程、比较决策、故障诊断或案例分析选择所需模块。
-  概念解释突出定义、边界、正反例；定量机理突出变量、单位、假设、推导与参数实验；操作流程突出
-  前置条件、步骤、分支、错误恢复与检查表；比较决策统一比较维度并给出情境化取舍；故障诊断按
-  症状、假设、证据、定位与修复组织；案例分析按情境、决策、证据、结果、反思与迁移组织。
-  通常使用 4–7 个模块，按内容复杂度增减，不得把示例课程的栏目机械复制到所有知识点。顶部会单独
-  展示 outcomes，正文不要再生成一块完整重复的“学习目标列表”。`estimatedMinutes` 必须按正文阅读量、
-  公式/表格理解、互动活动和练习作答的总负担估算，不能只按字数或使用固定值。
+- 按证据中实际需要讲解的概念、操作或案例推进正文。模块数按内容决定，一个模块也能成立。完整解释放
+  在同章最早明确负责的点，后面有需要时简短回引；不同案例讲不同的判断或步骤。模型补充应提供新解释
+  或应用，避免换词重复以及固定导语、总结和过渡。模块和块标题直接写内容，来源由 provenance 记录；
+  示意与推断仍需自然交代。阅读设置展示 outcomes，正文不重复目标列表。`estimatedMinutes` 综合阅读、
+  公式与表格理解、互动和练习作答估算。
 - 可交互练习、动画、图表等写入 `content.learningAssets`，每项必须声明 `anchorBlockId`、
   `outcomeRefs`、`learningPurpose`、可追溯的 `grounding.basedOnBlockIds` 和无交互时仍可学习的
-  `fallback`。资产可以有类型自有的 `config`，但不能把 config 当作事实来源或绕过来源块。
+  `fallback`。动画放在要观察机制的段落，自查放在可以独立判断的位置，避免同一道题重复呈现。
+  资产可以有类型自有的 `config`，但不能把 config 当作事实来源或绕过来源块。
 - 最终图必须把教材阅读顺序写入独立的 `sequences.cluster` 与 `sequences.point`；不要把顺序
   自动当成 prerequisites。
 - 教材模式下，章节顺序、章内点顺序、点编号和 `sequences` 都不能推导出
@@ -154,7 +152,8 @@ course_pipeline {"action":"prepare-content-tasks","courseId":"<course-id>"}
   返工），以及每点一行的 `registry.json` 和只调度 `{}` 占位点的 `content-plan.json`。任务包原样携带
   `course.json`、范围契约、完整索引项、前后点序号、注册表路径、按顺序的合同/Schema 路径、文件所有权，
   以及教材模式下由受信 `manifest.pointEvidence` 机械投影的 `evidence`（researched 课程为本点来源记录
-  `sourceEvidence`）。读取 `content-plan.json` 获得 `concurrency`（k，来自
+  `sourceEvidence`）。已确认分组的教材点另带 `chapter`，只用于参考同章点的顺序和讲解分工。
+  读取 `content-plan.json` 获得 `concurrency`（k，来自
   `COURSE_WORKER_CONCURRENCY`，默认 10）、`canary` 和 `waves`。
 - 按内容 Skill 的所有权规则，通过 `course-content-worker` 并发生成每个 `points/<id>.json` 和同名动画请求。
 - 每个 task 提示使用内容 Skill `orchestration.md` 中的固定短模板（不超过约 10 行）：要求 worker
@@ -201,9 +200,10 @@ course_pipeline {"action":"validate-point-drafts","courseId":"<course-id>"}
 ```
 
   它和 `finalize-point-drafts` 都不能替代全部详情完成后的 `validate-points`。
-- 全部点通过后先全局复核，再依次运行 `validate-points`、`sync-index`、`validate-points`。不得用
-  模板化文字补齐字段。全局复核或 G5 发现某个点的问题时，同样交回原 worker 会话或新建拥有该点文件的
-  repair task（读取同一任务包），不得自行改文件。
+- 全部点通过后先逐章通读，检查重复概念是否在首次讲清后简短回引，案例有无各自的任务，模型补充和
+  自查是否带来新信息或可核对的反馈。常规事实、来源和前置关系一并复核，再依次运行
+  `validate-points`、`sync-index`、`validate-points`。全局复核或 G5 发现问题时交回原 worker 会话或
+  新建拥有该点文件的 repair task（读取同一任务包），不得自行改文件。
 - 恢复中断的 G3 时先重跑 `prepare-content-tasks`（保留全部任务包，只按剩余占位点重建计划），再调用
   `finalize-point-drafts` 修复已开始但未通过的点，然后按新计划继续。
 
