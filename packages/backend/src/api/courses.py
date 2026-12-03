@@ -33,7 +33,7 @@ from ..services.courses import (
     CourseNotFoundError,
     get_course_store,
 )
-from ..services.courses.videos import point_video_clips, video_clip_counts, video_clip_path
+from ..services.courses.videos import add_video_index_metadata, point_video_clips, video_clip_path
 
 
 router = APIRouter()
@@ -189,12 +189,7 @@ async def delete_course(course_id: str):
 async def get_index(course_id: str):
     store = get_course_store()
     index = await _run(store.read_index, course_id)
-    counts = await _run(video_clip_counts, store.root, course_id)
-    if counts:
-        for point in index["points"]:
-            if count := counts[point["id"]]:
-                point["videoClipCount"] = count
-    return index
+    return await _run(add_video_index_metadata, store.root, course_id, index)
 
 
 @router.get("/{course_id}/videos/{clip_id}")

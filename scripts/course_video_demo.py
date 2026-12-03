@@ -345,7 +345,7 @@ def publish(args: argparse.Namespace, course_dir: Path) -> None:
                 args.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
                 "-ss", seconds(clip.startMs), "-i", str(source_paths[clip.videoId]),
                 "-t", seconds(expected_duration), "-map", "0:v:0", "-map", "0:a:0?",
-                "-c:v", "libx264", "-preset", "fast", "-crf", "25",
+                "-c:v", "libx264", "-preset", args.preset, "-crf", "25",
                 "-pix_fmt", "yuv420p", "-threads", "4", "-c:a", "aac", "-b:a", "96k",
                 "-movflags", "+faststart", "-map_metadata", "-1", "-map_chapters", "-1",
                 str(output),
@@ -380,6 +380,7 @@ def main() -> None:
     publication = commands.add_parser("publish", help="校验关联并切出浏览器可播放的视频")
     publication.add_argument("--plan", type=Path, required=True)
     publication.add_argument("--video-dir", type=Path, required=True)
+    publication.add_argument("--preset", choices=("fast", "veryfast"), default="fast")
     publication.set_defaults(action=publish)
 
     args = parser.parse_args()

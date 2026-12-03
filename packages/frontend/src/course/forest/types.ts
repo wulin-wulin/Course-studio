@@ -189,6 +189,12 @@ export type TextbookPointContentV2 = {
 export type ForestIndex = {
   clusters: ForestCluster[];
   points: ForestPoint[];
+  videoCoverage?: {
+    coveredPoints: number;
+    totalPoints: number;
+    coveredDurationMs: number;
+    totalDurationMs: number;
+  };
   /** Optional for backward compatibility with courses published before sequence support. */
   sequences?: ForestSequences;
 };
@@ -210,6 +216,7 @@ export type CourseMeta = {
 export type CourseVideoClip = {
   id: string;
   title: string;
+  summary?: string | null;
   sourceTitle: string;
   videoId: string;
   startMs: number;

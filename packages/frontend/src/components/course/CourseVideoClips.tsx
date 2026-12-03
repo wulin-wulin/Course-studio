@@ -44,13 +44,14 @@ export function CourseVideoClips({ courseId, clips }: Props) {
         <figcaption>
           <strong>{active.title}</strong>
           <span>{active.sourceTitle} · {formatVideoTime(active.startMs)}–{formatVideoTime(active.endMs)}</span>
+          {active.summary && <p className="course-reader__video-summary">{active.summary}</p>}
         </figcaption>
       </figure>
     </section>
   );
 }
 
-function formatVideoTime(milliseconds: number) {
+export function formatVideoTime(milliseconds: number) {
   const seconds = Math.floor(milliseconds / 1000);
   const minutes = Math.floor(seconds / 60);
   const hours = Math.floor(minutes / 60);
