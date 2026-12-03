@@ -3,6 +3,7 @@ import type {
   ForestSequenceEdge,
   ForestSequences,
 } from "./types";
+import { getForestTitleStages } from "./forestTitles";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -38,6 +39,7 @@ export function buildSceneInputs(index: ForestIndex) {
     const knowledgePoint = {
       id: point.id,
       name_zh: point.title,
+      title_stages: getForestTitleStages(point.title, point.keyTerms, point.titleStages),
       category_id: point.clusterId,
       importance: point.importance ?? 0.5,
       origin: point.origin,

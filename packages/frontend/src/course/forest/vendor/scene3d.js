@@ -1,10 +1,15 @@
 /**
- * 统一 3D 场景 —— 5 级预计算布局切换。
- * 替代运行时过滤，每个缩放级别有独立点位置。
+ * 知识森林 3D 场景：稳定布局、逐级展开树木与标题。
  */
 
 import * as THREE from "three";
 import { createTree } from "./tree_factory.js";
+import { getFoliageColor } from "./forestAppearance.js";
+import { buildForestVisibilityOrder, selectForestVisibleIds } from "./forestVisibility.js";
+import { buildForestTreeTypes } from "./forestTreeTypes.js";
+import { arrangeOverviewGroves, selectUncrowdedLabels } from "./forestOverview.js";
+import { forestTreeScale } from "./forestTreeScale.js";
+import { updateForestTitleHierarchy } from "./forestTitleHierarchy.js";
 
 const CANVAS_W = 4000, CANVAS_H = 3000;
 // 日间色调（我的世界式明亮白天）
@@ -13,14 +18,14 @@ const ZENITH_COLOR = 0xfffdf7;   // 顶部微暖白
 const GROUND_COLOR = 0xf5f6ef;   // 地面改为协调淡白色
 const GROUND_RADIUS = 18000;     // 圆盘地面半径（跟随相机，永远延伸到地平线、形成干净圆形天际线）
 const PHI_MAX = 1.50;            // 俯仰角上限：接近 π/2，配合抬头视线可仰望天空
-const LABEL_ZOOM_R = 3600;       // 拉近/簇近景自动显示屏幕内全部小标签；默认全景仍保持干净
-const DOMAIN_LABEL_SHIFTS = [0, -1, 1, -2, 2]; // 簇名重叠时依次尝试的纵向错位（以标签行高为单位）
 
 export class Scene3D {
     constructor(container, layout, data) {
         this.container = container;
         this.layout = layout;
         this.data = data;
+        this._baseLayout = structuredClone(layout);
+        this._domainObjects = new Map();
 
         this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -42,15 +47,17 @@ export class Scene3D {
 
         // 白天日光：半球光给户外天/地自然补光 + 投影暖白阳光 + 少量环境光
         // （半球/环境压低一点，让阳光阴影读得出来、场景有立体感而不发平）
-        this.scene.add(new THREE.HemisphereLight(0xfffdf7, 0xdde7d6, 0.78));
-        this.scene.add(new THREE.AmbientLight(0xffffff, 0.34));
-        const sun = new THREE.DirectionalLight(0xfff4df, 1.45);
+        this.scene.add(new THREE.HemisphereLight(0xfffdf7, 0xe1e8db, 1.1));
+        this.scene.add(new THREE.AmbientLight(0xffffff, 0.48));
+        const sun = new THREE.DirectionalLight(0xfff7e9, 0.95);
         sun.position.set(CANVAS_W / 2 + 1900, CANVAS_H / 2 - 2700, 4400);
         sun.target.position.set(CANVAS_W / 2, CANVAS_H / 2, 0);
         this.scene.add(sun.target);
         sun.castShadow = true;
         sun.shadow.mapSize.set(2048, 2048);
         sun.shadow.bias = -0.0006;
+        sun.shadow.radius = 5;
+        sun.shadow.normalBias = 0.8;
         const sc = sun.shadow.camera;
         sc.near = 200; sc.far = 9000; sc.left = -2700; sc.right = 2700; sc.top = 2700; sc.bottom = -2700;
         this.scene.add(sun);
@@ -84,6 +91,9 @@ export class Scene3D {
         // 单环表示教材原有，暖色双环表示模型扩展；旧课程不带 origin 时不绘制。
         this.originMarkerGroup = new THREE.Group(); this.scene.add(this.originMarkerGroup);
         this.treeMeta = []; this._buildTrees();
+        this._visibilityOrder = buildForestVisibilityOrder(this.treeMeta);
+        this._visibleTargetIds = new Set();
+        this._visibilityInitialized = false;
 
         // Level sprites 层
         this._levelGroup = new THREE.Group(); this.scene.add(this._levelGroup);
@@ -97,6 +107,7 @@ export class Scene3D {
         this.learningPathGroup = new THREE.Group(); this.scene.add(this.learningPathGroup);
         this._learningPathIds = [];
         this._learningPathIdSet = new Set();
+        this._sequencePointIds = new Set();
         this._pathLabelEls = [];
 
         // 课程顺序关系与临时“学习路径”是两套数据。顺序层只负责展示后端
@@ -105,6 +116,7 @@ export class Scene3D {
 
         this._needsVisRefresh = true;
         this._hoverId = null;
+        this._selectedId = null;
         this._batchLabelIds = new Set();
         this._showAllTreeLabels = false;
         this._forceFullLabelsForRefresh = false;
@@ -185,10 +197,12 @@ export class Scene3D {
                 emissive: 0xf5f6ef,
                 emissiveIntensity: 0.38,
                 side: THREE.DoubleSide,
+                depthWrite: false,
             })
         );
         g.position.set(CANVAS_W / 2, CANVAS_H / 2, -0.5);
         g.receiveShadow = true;    // 承接树的投影
+        g.renderOrder = -0.5;
         this._ground = g;          // render() 里跟随相机 xy，使地面始终延伸到地平线
         this.mapGroup.add(g);
     }
@@ -211,10 +225,11 @@ export class Scene3D {
             for (let i = 1; i < smooth.length; i++) shape.lineTo(smooth[i].x, smooth[i].y);
             shape.closePath();
             const geo = new THREE.ShapeGeometry(shape);
-            const fill = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: dom.color, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false, fog: false }));
+            const fill = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: dom.color, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false, fog: false }));
             fill.position.z = 0; this.mapGroup.add(fill);
-            const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(smooth), new THREE.LineBasicMaterial({ color: dom.color, transparent: true, opacity: 0.55, fog: false }));
+            const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(smooth), new THREE.LineBasicMaterial({ color: dom.color, transparent: true, opacity: 0.24, depthWrite: false, fog: false }));
             edge.position.z = 0.02; this.mapGroup.add(edge);
+            this._domainObjects.set(dom.id, [fill, edge]);
         }
     }
 
@@ -226,23 +241,23 @@ export class Scene3D {
             // 簇色只画成色点。样式（含与 --font-sans 一致的字体）见 courseForest.css。
             const el = document.createElement("div");
             el.className = "forest-domain-label";
+            el.style.visibility = "hidden";
             const swatch = document.createElement("i");
             swatch.style.backgroundColor = dom.color;
             el.append(swatch, d.name_zh);
             this._labelLayer.appendChild(el);
-            this._labelEls.push({ el, poly: dom.polygon, pos: dom.label_pos });
+            this._labelEls.push({ id: dom.id, el, poly: dom.polygon, pos: dom.label_pos });
         }
     }
 
-    _updateLabelPositions() {
+    _updateLabelPositions(now = performance.now()) {
         this.camera.updateMatrixWorld();
         const rect = this.container.getBoundingClientRect();
         const v3 = new THREE.Vector3();
         const domainBoxes = [];
         const domainPlacements = [];
-        // 域标签：锚在簇中心。窄画布上相邻胶囊会互相盖住文字，所以按簇顺序摆放，
-        // 与已摆好的簇名重叠时依次上下错开一行；都放不下就先隐藏（与非悬停树标签的策略一致），
-        // 拉近后有空间会重新出现，图例里始终列着全部知识簇。
+        // 一级标题始终锚在簇的世界中心，不因缩放、碰撞避让而漂到边缘。
+        // 一级标题优先占位；极窄或自由旋转的视角再做稳定筛选，避免文字重叠。
         // 先统一读尺寸、算位置，最后再写样式，避免读写交替反复触发布局。
         for (const lbl of this._labelEls) {
             let sx = 0, sy = 0;
@@ -261,47 +276,48 @@ export class Scene3D {
                 }
                 sx /= n; sy /= n;
             }
-            const off = sx < -200 || sx > rect.width + 200 || sy < -200 || sy > rect.height + 200;
-            let top = sy;
-            let hidden = off;
-            if (!off) {
-                // 标签以 translate(-50%, -50%) 居中在 (left, top)；外扩 4px 作为与树标签、其他簇名的间隙
-                const w = lbl.el.offsetWidth;
-                const h = lbl.el.offsetHeight;
-                const boxAt = (cy) => ({
-                    left: sx - w / 2 - 4,
-                    top: cy - h / 2 - 4,
-                    right: sx + w / 2 + 4,
-                    bottom: cy + h / 2 + 4,
-                });
-                let box = null;
-                for (const shift of DOMAIN_LABEL_SHIFTS) {
-                    const cy = sy + shift * (h + 8);
-                    const candidate = boxAt(cy);
-                    if (!domainBoxes.some(o => this._boxesOverlap(candidate, o))) {
-                        top = cy;
-                        box = candidate;
-                        break;
-                    }
-                }
-                if (box) domainBoxes.push(box);
-                else hidden = true;
-            }
-            domainPlacements.push({ el: lbl.el, left: sx, top, hidden });
+            const off = !Number.isFinite(sx) || !Number.isFinite(sy)
+                || v3.z < -1 || v3.z > 1
+                || sx < -200 || sx > rect.width + 200 || sy < -200 || sy > rect.height + 200;
+            const w = lbl.el.offsetWidth, h = lbl.el.offsetHeight;
+            const selected = this.treeMeta.find(m => m.id === this._selectedId);
+            domainPlacements.push({ id: lbl.id, el: lbl.el, x: sx, y: sy, hidden: off,
+                left: sx - w / 2, top: sy - h / 2, right: sx + w / 2, bottom: sy + h / 2,
+                priority: selected?.catId === lbl.id ? 1 : 0 });
         }
+        const shown = selectUncrowdedLabels(domainPlacements, rect.width, rect.height);
         for (const p of domainPlacements) {
-            p.el.style.left = p.left + "px";
-            p.el.style.top = p.top + "px";
-            p.el.style.visibility = p.hidden ? "hidden" : "visible";
+            p.el.style.left = p.x + "px";
+            p.el.style.top = p.y + "px";
+            p.el.style.visibility = shown.has(p.id) ? "visible" : "hidden";
+            if (shown.has(p.id)) domainBoxes.push({ left: p.left - 8, top: p.top - 8, right: p.right + 8, bottom: p.bottom + 8 });
         }
+        // Each chapter must be visible first. A newly revealed chapter gets a
+        // brief lead before its children, even when zooming directly to detail.
+        this._primaryTitleVisibleSince ??= new Map();
+        const hierarchy = updateForestTitleHierarchy(shown, this._primaryTitleVisibleSince, now);
+        this._readyTitleClusterIds = hierarchy.readyIds;
+        this._nextTitleRevealAt = hierarchy.nextRevealAt;
         // 树标签：避开知识簇标题和已经摆好的树标签；悬停标签优先尝试多个方位
         const occupied = [...domainBoxes];
-        for (const m of this.treeMeta) {
+        const labelOrder = [...this.treeMeta].sort((a, b) => {
+            const priority = m => m.id === this._hoverId ? 3 : m.id === this._selectedId ? 2 : 0;
+            return priority(b) - priority(a) || b.importance - a.importance;
+        });
+        for (const m of labelOrder) {
             if (!m.label || m.label.style.display === "none") continue;
+            if (!this._readyTitleClusterIds.has(m.catId)) {
+                m.label.style.visibility = "hidden";
+                continue;
+            }
             v3.set(m.pos[0], m.pos[1], 0);
             v3.project(this.camera);
             const sx = (v3.x * 0.5 + 0.5) * rect.width;
             const sy = (-v3.y * 0.5 + 0.5) * rect.height;
+            if (v3.z < -1 || v3.z > 1 || sx < -40 || sx > rect.width + 40 || sy < -40 || sy > rect.height + 40) {
+                m.label.style.visibility = "hidden";
+                continue;
+            }
             this._placeTreeLabel(m, sx, sy, rect, occupied);
         }
         this._updatePathLabelPositions(rect);
@@ -332,7 +348,7 @@ export class Scene3D {
 
     _placeTreeLabel(m, sx, sy, rect, occupied) {
         const el = m.label;
-        const hovered = m.id === this._hoverId;
+        const hovered = m.id === this._hoverId || m.id === this._selectedId;
         const placements = hovered
             ? [
                 { x: 1, y: -1, anchorX: "left", anchorY: "bottom", cls: "place-ne" },
@@ -346,7 +362,13 @@ export class Scene3D {
                 { x: 1, y: 1, anchorX: "left", anchorY: "top", gap: 14, cls: "place-se" },
                 { x: -1, y: 1, anchorX: "right", anchorY: "top", gap: 14, cls: "place-sw" },
             ];
-        const margin = 4;
+        if (hovered) for (const gap of [42, 68, 96, 128]) {
+            placements.push({ x: 0, y: -1, anchorX: "center", anchorY: "bottom", gap, cls: "place-ne" });
+            placements.push({ x: 0, y: 1, anchorX: "center", anchorY: "top", gap, cls: "place-se" });
+            placements.push({ x: 1, y: 0, anchorX: "left", anchorY: "center", gap, cls: "place-ne" });
+            placements.push({ x: -1, y: 0, anchorX: "right", anchorY: "center", gap, cls: "place-nw" });
+        }
+        const margin = 8;
         let chosen = null;
         let box = null;
         // 四个方位都被占时，悬停/全部显示模式仍要显示标签：取遮挡面积最小、且尽量不出画布的方位
@@ -361,9 +383,13 @@ export class Scene3D {
             if (cost < fallbackCost) { fallback = { p, b }; fallbackCost = cost; }
         }
         if (!chosen) {
-            if (hovered || this._showAllTreeLabels) {
+            if (hovered && fallback) {
                 chosen = fallback.p;
                 box = fallback.b;
+                const w = box.right - box.left, h = box.bottom - box.top;
+                const left = Math.max(margin, Math.min(rect.width - margin - w, box.left));
+                const top = Math.max(margin, Math.min(rect.height - margin - h, box.top));
+                box = { left, top, right: left + w, bottom: top + h };
             } else {
                 el.style.visibility = "hidden";
                 return;
@@ -379,6 +405,10 @@ export class Scene3D {
 
     _updatePathLabelPositions(rect) {
         if (!this._pathLabelEls || !this._pathLabelEls.length) return;
+        if (this.getZoomInfo().level === "far") {
+            for (const item of this._pathLabelEls) item.el.style.display = "none";
+            return;
+        }
         const v3 = new THREE.Vector3();
         const placements = [
             { x: 0, y: -1, anchorX: "center", anchorY: "bottom", gap: 26 },
@@ -388,6 +418,11 @@ export class Scene3D {
         ];
         for (const item of this._pathLabelEls) {
             const el = item.el;
+            if (!this._readyTitleClusterIds?.has(item.catId)) {
+                el.style.display = "none";
+                el.style.visibility = "hidden";
+                continue;
+            }
             v3.set(item.pos[0], item.pos[1], 0);
             v3.project(this.camera);
             const sx = (v3.x * 0.5 + 0.5) * rect.width;
@@ -414,12 +449,9 @@ export class Scene3D {
         }
     }
 
-    // 簇 accent → 自然树冠色：保留色相做区分，降饱和 + 适度压暗，去掉糖果感
+    // 提亮自然叶色并适度降饱和，保留簇色相与柔和的明暗差异。
     _mutedFoliage(hex) {
-        const c = new THREE.Color(hex);
-        const hsl = {}; c.getHSL(hsl);
-        c.setHSL(hsl.h, Math.min(hsl.s, 0.52), Math.min(Math.max(hsl.l * 0.86, 0.38), 0.52));
-        return "#" + c.getHexString();
+        return getFoliageColor(hex);
     }
 
     _createOriginMarker(origin, importance) {
@@ -453,6 +485,10 @@ export class Scene3D {
     _buildTrees() {
         const posMap = {};
         for (const pt of this.layout.points) posMap[pt.id] = pt;
+        const treeTypes = buildForestTreeTypes(this.layout.points.flatMap(pt => {
+            const kp = this.data.kpById[pt.id];
+            return kp ? [{ id: kp.id, catId: kp.category_id, pos: pt.pos, importance: kp.importance || 0.5 }] : [];
+        }));
         for (const kp of Object.values(this.data.kpById)) {
             const pt = posMap[kp.id]; if (!pt) continue;
             const imp = pt.scale || 1.0;
@@ -463,7 +499,8 @@ export class Scene3D {
             const foliage = this._mutedFoliage(color);  // 树冠用降饱和的自然色（保留簇色相做区分，不再糖果色）
             let seed = 0;
             for (let i = 0; i < kp.id.length; i++) seed = (seed * 31 + kp.id.charCodeAt(i)) & 0x7fffffff;
-            const tree = createTree({ seed, scale: imp * 300, domainColor: foliage, lod: "high" });
+            const treeType = treeTypes.get(kp.id);
+            const tree = createTree({ seed, scale: imp * 300, domainColor: foliage, lod: "high", treeType });
             tree.rotation.x = Math.PI / 2;
             tree.position.set(wx, wy, 0);
             tree.userData = { type: "tree", id: kp.id };
@@ -475,7 +512,9 @@ export class Scene3D {
                 originMarker.userData.id = kp.id;
                 this.originMarkerGroup.add(originMarker);
             }
-            const short = kp.name_zh.length > 8 ? kp.name_zh.slice(0, 8) + "…" : kp.name_zh;
+            const titleStages = Array.isArray(kp.title_stages) && kp.title_stages.length === 4
+                ? kp.title_stages : [kp.name_zh, kp.name_zh, kp.name_zh, kp.name_zh];
+            const short = titleStages[0];
             const lbl = document.createElement("div");
             lbl.textContent = short;
             const originLabel = kp.origin === "textbook"
@@ -489,13 +528,13 @@ export class Scene3D {
             if (kp.origin === "llm-extension") lbl.classList.add("is-origin-extension");
             lbl.style.display = "none";
             this._labelLayer.appendChild(lbl);
-            this.treeMeta.push({ id: kp.id, catId: kp.category_id, pos: [wx, wy], mesh: tree, originMarker, seed, scale: imp, domainColor: color, importance: kp.importance || 0.5, label: lbl });
+            this.treeMeta.push({ id: kp.id, catId: kp.category_id, pos: [wx, wy], mesh: tree, originMarker, seed, treeType, scale: imp, domainColor: color, importance: kp.importance || 0.5, label: lbl, fullTitle: kp.name_zh, shortTitle: short, titleStages });
         }
     }
 
     /* ============ 相机控制 ============ */
     _setupControls() {
-        this._computeBestView();
+        this._computeBestView(true);
         const b = this._best;
         this._state = { theta: b.theta, phi: b.phi, r: b.r, target: { x: b.target.x, y: b.target.y } };
         // 方位角 theta 不夹紧：右键左右拖动可绕森林 360° 自由旋转水平朝向
@@ -560,7 +599,7 @@ export class Scene3D {
         on(el, "wheel", e => {
             e.preventDefault();
             this._state.r *= (e.deltaY > 0 ? 1.04 : 0.96);
-            this._state.r = Math.max(250, Math.min(12000, this._state.r));
+            this._state.r = Math.max(250, Math.min(this._maxRadius, this._state.r));
             this._needsVisRefresh = true;
             this._updateCamera();
         }, { passive: false });
@@ -622,7 +661,7 @@ export class Scene3D {
         const c = this._clampTarget(targetX, targetY);
         this._state.theta = theta;
         this._state.phi = Math.max(this._PHI.min, Math.min(this._PHI.max, phi));
-        this._state.r = Math.max(250, Math.min(12000, r));
+        this._state.r = Math.max(250, Math.min(this._maxRadius, r));
         this._state.target.x = c.x;
         this._state.target.y = c.y;
         this._needsVisRefresh = true;
@@ -632,7 +671,7 @@ export class Scene3D {
 
     onCameraChange(fn) {
         this._onCameraChange = typeof fn === "function" ? fn : null;
-        if (this._onCameraChange) this._onCameraChange({ phi: this._state.phi, height: this.getCameraHeight() });
+        if (this._onCameraChange) this._onCameraChange({ phi: this._state.phi, height: this.getCameraHeight(), ...this.getZoomInfo() });
     }
 
     _updateCamera() {
@@ -650,138 +689,184 @@ export class Scene3D {
         const lookZ = t * (cz + D * Math.tan(0.55));  // t=1 时视线约 +28° 仰望天空
         this.camera.lookAt(s.target.x, s.target.y, lookZ);
 
-        // 树大小 = 视口宽度 × 5%
-        const visW = s.r * 0.7;
-        const sf = Math.max(0.02, Math.min(1.0, visW * 0.07 / 300));
-        for (const m of this.treeMeta) {
-            if (m.mesh) m.mesh.scale.set(sf, sf, sf);
-            if (m.originMarker) m.originMarker.scale.set(sf, sf, sf);
-        }
-
-        // DOM 标签跟随相机投影
-        this._updateLabelPositions();
-
         // 连续密度可见性（仅缩放时刷新，拖动不变）
         if (this._needsVisRefresh) {
-            this._applyVisibility(s.r, sf);
+            this._applyVisibility();
             this._needsVisRefresh = false;
+        } else {
+            this._updateTreeScales();
+            this._updateLabelPositions();
         }
         if (this._onCameraChange) {
-            this._onCameraChange({ phi: s.phi, height: this.getCameraHeight() });
+            this._onCameraChange({ phi: s.phi, height: this.getCameraHeight(), ...this.getZoomInfo() });
         }
     }
 
-    _applyVisibility(r, sf) {
-        const maxV = Math.max(12, Math.min(567, Math.floor(567 * (1 - r / 9000))));
-
-        // 每 category 保底数 = 按该类别树量占比 × maxV
-        const catPop = new Map();  // catId → total tree count
-        for (const m of this.treeMeta) catPop.set(m.catId, (catPop.get(m.catId) || 0) + 1);
-        const catQuota = new Map();
-        for (const [cid, pop] of catPop)
-            catQuota.set(cid, Math.max(1, Math.round(pop / 567 * maxV * 0.8)));
-        const catTop = new Map();  // catId → [most important trees, up to quota]
-        for (const m of this.treeMeta) {
-            const arr = catTop.get(m.catId) || [];
-            arr.push(m);
-            arr.sort((a, b) => b.importance - a.importance);
-            catTop.set(m.catId, arr.slice(0, catQuota.get(m.catId) || 1));
-        }
-
-        // 按 importance 降序取候选
-        const sorted = [...this.treeMeta].sort((a, b) => b.importance - a.importance);
-        const candidates = new Set();
-        for (const arr of catTop.values()) for (const m of arr) candidates.add(m.id);
-        for (const m of sorted) {
-            if (candidates.size >= maxV) break;
-            candidates.add(m.id);
-        }
-
-        // 屏幕间距过滤（树宽 ≈ 0.05 × 屏宽，间距 = 树宽 × 1.5）
-        const rect = this.container.getBoundingClientRect();
-        // 树冠在屏幕上约占视口宽度的 5%；按接近树冠宽度过滤，
-        // 避免远景中两棵树虽然世界坐标不同，投影后仍挤成一团。
-        const minDist = rect.width * 0.045;
-        const v3 = new THREE.Vector3();
-        const inOrder = sorted.filter(m => candidates.has(m.id));
-        const visible = new Set();
-        for (const m of inOrder) {
-            v3.set(m.pos[0], m.pos[1], 0);
-            v3.project(this.camera);
-            const sx = (v3.x * 0.5 + 0.5) * rect.width;
-            const sy = (-v3.y * 0.5 + 0.5) * rect.height;
-            let far = true;
-            for (const vid of visible) {
-                const v = inOrder.find(x => x.id === vid);
-                if (!v) continue;
-                v3.set(v.pos[0], v.pos[1], 0);
-                v3.project(this.camera);
-                const vx = (v3.x * 0.5 + 0.5) * rect.width;
-                const vy = (-v3.y * 0.5 + 0.5) * rect.height;
-                if (Math.hypot(sx - vx, sy - vy) < minDist) { far = false; break; }
-            }
-            if (far) visible.add(m.id);
-        }
-
-        const pathMode = this._learningPathIdSet && this._learningPathIdSet.size > 0;
-
-        // 标签默认不全开：进入簇级近景后，屏幕内可见树的名称全部自动显示。
-        // In path mode, path labels carry names and the normal black tree labels stay hidden.
-        this._labelsShown = !pathMode && (r < LABEL_ZOOM_R || this._forceFullLabelsForRefresh);
-        this._showAllTreeLabels = this._labelsShown;
-        this._batchLabelIds = new Set();
-        if (this._labelsShown) {
-            for (const m of sorted) {
-                if (!visible.has(m.id)) continue;
-                v3.set(m.pos[0], m.pos[1], 0);
-                v3.project(this.camera);
-                const sx = (v3.x * 0.5 + 0.5) * rect.width;
-                const sy = (-v3.y * 0.5 + 0.5) * rect.height;
-                const nearScreen = Number.isFinite(sx) && Number.isFinite(sy)
-                    && v3.z >= -1 && v3.z <= 1
-                    && sx > -80 && sx < rect.width + 80
-                    && sy > -80 && sy < rect.height + 80;
-                if (nearScreen) this._batchLabelIds.add(m.id);
-            }
-        }
-        this._forceFullLabelsForRefresh = false;
+    _applyVisibility() {
+        const info = this.getZoomInfo();
+        const pathMode = this._learningPathIdSet?.size > 0;
+        const retained = [this._selectedId, ...(this._learningPathIdSet || []), ...(this._sequencePointIds || [])];
+        this._visibleTargetIds = selectForestVisibleIds(this._visibilityOrder, info.ratio, retained);
+        if (!this._visibleTargetIds.has(this._hoverId)) this._hoverId = null;
+        const titleStage = info.ratio < 1.28 ? 0 : info.ratio < 1.45 ? 1 : info.ratio < 1.85 ? 2 : 3;
+        this._batchLabelIds = new Set(this._visibleTargetIds);
+        this._showAllTreeLabels = false;
         this.highGroup.visible = true;
+        this._currentLevel = -1;
+        this._levelGroup.visible = false;
+        const now = performance.now();
         for (const m of this.treeMeta) {
-            const forcePath = pathMode && this._learningPathIdSet.has(m.id);
-            const show = visible.has(m.id) || forcePath;
-            m.mesh.visible = show;
-            if (m.originMarker) m.originMarker.visible = show;
-            if (m.label) {
-                const showLabel = !pathMode && show && (m.id === this._hoverId || this._batchLabelIds.has(m.id));
-                m.label.style.display = showLabel ? "" : "none";
-                m.label.style.visibility = showLabel ? "visible" : "hidden";
-                m.label.classList.toggle("is-hovered", m.id === this._hoverId);
+            const target = this._visibleTargetIds.has(m.id);
+            if (!this._visibilityInitialized) {
+                m.targetVisible = target;
+                m.fadeOpacity = target ? 1 : 0;
+                this._setTreeOpacity(m, m.fadeOpacity);
+            } else if (m.targetVisible !== target) {
+                m.fadeFrom = m.fadeOpacity;
+                m.fadeStarted = now;
+                m.targetVisible = target;
             }
+            const priority = m.id === this._hoverId || m.id === this._selectedId;
+            const show = info.level !== "far" && !pathMode && (target || (m.fadeStarted !== undefined && m.fadeOpacity > 0));
+            const fullTitle = priority || titleStage === 3;
+            const title = fullTitle ? m.fullTitle : m.titleStages[titleStage];
+            if (m.label.textContent !== title) m.label.textContent = title;
+            m.label.classList.toggle("is-full-title", fullTitle);
+            m.label.classList.toggle("is-keyword", !priority && titleStage === 0);
+            m.label.dataset.titleStage = String(priority ? 3 : titleStage);
+            m.label.classList.toggle("is-hovered", m.id === this._hoverId);
+            m.label.classList.toggle("is-selected", m.id === this._selectedId);
+            m.label.style.display = show ? "" : "none";
+            // Final placement is the only place that may reveal a child title.
+            m.label.style.visibility = "hidden";
         }
-        // 立即更新标签位置
+        this._visibilityInitialized = true;
+        this._forceFullLabelsForRefresh = false;
+        this._updateTreeScales();
         this._updateLabelPositions();
     }
 
-    // 悬停某棵树时单独显示它的标签（远景默认隐藏标签，靠悬停做发现性）
-    setHover(id) {
-        if (id === this._hoverId) return;
-        const pathMode = this._learningPathIdSet && this._learningPathIdSet.size > 0;
-        const prev = this._hoverId && this.treeMeta.find(m => m.id === this._hoverId);
-        if (prev && prev.label) {
-            prev.label.classList.remove("is-hovered");
-            if (pathMode || !this._batchLabelIds.has(prev.id)) {
-                prev.label.style.display = "none";
-                prev.label.style.visibility = "hidden";
+    _updateTreeScales() {
+        if (!this.camera || !this.container) return;
+        this.camera.updateMatrixWorld();
+        const visible = this.treeMeta.filter(meta => meta.targetVisible);
+        const ratio = this.getZoomInfo().ratio;
+        const viewportHeight = this.container.clientHeight || 600;
+        for (const meta of visible) {
+            if (ratio >= 2.3) { meta.targetScale = 0.72; continue; }
+            const baseHeight = meta.scale * 300;
+            const foot = new THREE.Vector3(meta.pos[0], meta.pos[1], 0).project(this.camera);
+            const top = new THREE.Vector3(meta.pos[0], meta.pos[1], baseHeight * 0.72).project(this.camera);
+            const pixels = Math.abs(top.y - foot.y) * viewportHeight / 2;
+            meta.targetScale = forestTreeScale(baseHeight, pixels, ratio);
+            if (meta.targetScale > 0.72) {
+                let nearestSquared = Infinity;
+                for (const other of visible) if (other !== meta) nearestSquared = Math.min(nearestSquared,
+                    (other.pos[0] - meta.pos[0]) ** 2 + (other.pos[1] - meta.pos[1]) ** 2);
+                meta.targetScale = forestTreeScale(baseHeight, pixels, ratio, Math.sqrt(nearestSquared));
+            }
+            if (meta.displayScale === undefined) {
+                meta.displayScale = meta.targetScale;
+                meta.mesh.scale.setScalar(meta.displayScale);
+                if (meta.originMarker) meta.originMarker.scale.setScalar(meta.displayScale);
             }
         }
-        this._hoverId = id || null;
-        const cur = id && this.treeMeta.find(m => m.id === id);
-        if (!pathMode && cur && cur.label && cur.mesh.visible) {
-            cur.label.classList.add("is-hovered");
-            cur.label.style.display = "";
-            cur.label.style.visibility = "visible";
+    }
+
+    _advanceTreeScales(now = performance.now()) {
+        const blend = Math.min(1, Math.max(0, now - (this._scaleFrameTime ?? now - 16)) / 90);
+        this._scaleFrameTime = now;
+        for (const meta of this.treeMeta) {
+            if (meta.targetScale === undefined) continue;
+            if (meta.displayScale === undefined) meta.displayScale = meta.targetScale;
+            meta.displayScale += (meta.targetScale - meta.displayScale) * blend;
+            meta.mesh.scale.setScalar(meta.displayScale);
+            if (meta.originMarker) meta.originMarker.scale.setScalar(meta.displayScale);
         }
-        this._updateLabelPositions();
+    }
+
+    _setTreeOpacity(meta, opacity) {
+        if (!meta.fadeMaterials) {
+            const materials = new Set();
+            for (const object of [meta.mesh, meta.originMarker]) object?.traverse(child => {
+                for (const material of Array.isArray(child.material) ? child.material : child.material ? [child.material] : []) materials.add(material);
+            });
+            meta.fadeMaterials = [...materials].map(material => ({ material, opacity: material.opacity,
+                transparent: material.transparent, depthWrite: material.depthWrite }));
+        }
+        meta.fadeOpacity = opacity;
+        meta.mesh.visible = opacity > 0;
+        if (meta.originMarker) meta.originMarker.visible = opacity > 0;
+        meta.label.style.opacity = String(opacity);
+        if (opacity === 0 && !meta.targetVisible) {
+            meta.label.style.display = "none";
+            meta.label.style.visibility = "hidden";
+        }
+        for (const entry of meta.fadeMaterials) {
+            const transparent = opacity < 1 || entry.transparent;
+            if (entry.material.transparent !== transparent) {
+                entry.material.transparent = transparent;
+                entry.material.needsUpdate = true;
+            }
+            entry.material.opacity = entry.opacity * opacity;
+            entry.material.depthWrite = opacity < 1 ? false : entry.depthWrite;
+        }
+        meta.mesh.traverse(child => { if (child.isMesh) child.castShadow = opacity >= 0.98; });
+    }
+
+    _advanceTreeFades(now = performance.now()) {
+        let finished = false;
+        for (const meta of this.treeMeta) {
+            if (meta.fadeStarted === undefined) continue;
+            const progress = Math.min(1, (now - meta.fadeStarted) / 180);
+            const eased = progress * progress * (3 - 2 * progress);
+            this._setTreeOpacity(meta, meta.fadeFrom + ((meta.targetVisible ? 1 : 0) - meta.fadeFrom) * eased);
+            if (progress === 1) {
+                meta.fadeStarted = undefined;
+                finished = true;
+            }
+        }
+        if (finished) this._updateLabelPositions();
+    }
+
+    setHover(id) {
+        if (id && !this._visibleTargetIds.has(id)) id = null;
+        if (id === this._hoverId) return;
+        this._hoverId = id || null;
+        this._applyVisibility();
+    }
+
+    setSelected(id) {
+        this._selectedId = id || null;
+        this._applyVisibility();
+        if (this._onCameraChange) this._onCameraChange({ phi: this._state.phi, height: this.getCameraHeight(), ...this.getZoomInfo() });
+    }
+
+    getZoomInfo() {
+        const ratio = (this._best?.r || 5000) / (this._state?.r || 5000);
+        return { level: ratio < 1.12 ? "far" : ratio < 1.85 ? "middle" : "near",
+            ratio, percent: Math.round(ratio * 100), visiblePoints: this._visibleTargetIds?.size || 0,
+            displayedPoints: this.treeMeta.filter(m => m.fadeOpacity > 0).length, totalPoints: this.treeMeta.length };
+    }
+
+    zoomBy(factor) {
+        if (!Number.isFinite(factor) || factor <= 0) return;
+        this._state.r = Math.max(600, Math.min(this._maxRadius, this._state.r / factor));
+        this._needsVisRefresh = true;
+        this._updateCamera();
+    }
+
+    focusOverview() { this.resetView(); }
+
+    focusNear(id = this._selectedId) {
+        if (id && this.treeMeta.some(m => m.id === id)) {
+            this.flyTo(id);
+            this.setSelected(id);
+        } else {
+            this._state.r = Math.max(900, this._best.r / 2.15);
+            this._needsVisRefresh = true;
+            this._updateCamera();
+        }
     }
 
     _colorForPt(pt) {
@@ -853,7 +938,7 @@ export class Scene3D {
         el.append(seq, title);
         el.style.visibility = "hidden";
         this._labelLayer.appendChild(el);
-        this._pathLabelEls.push({ el, id: meta.id, pos: [meta.pos[0], meta.pos[1]], index: index - 1 });
+        this._pathLabelEls.push({ el, id: meta.id, catId: meta.catId, pos: [meta.pos[0], meta.pos[1]], index: index - 1 });
     }
 
     _buildLearningPathMarkers(metas) {
@@ -922,6 +1007,7 @@ export class Scene3D {
 
     setSequenceEdges(sequences) {
         this.clearSequenceEdges();
+        this._activeSequences = sequences;
         const clusterEdges = sequences && Array.isArray(sequences.cluster) ? sequences.cluster : [];
         const pointEdges = sequences && Array.isArray(sequences.point) ? sequences.point : [];
 
@@ -982,11 +1068,15 @@ export class Scene3D {
             const from = pointById.get(edge.fromId);
             const to = pointById.get(edge.toId);
             if (!from || !to) return;
+            this._sequencePointIds.add(edge.fromId);
+            this._sequencePointIds.add(edge.toId);
             const clusterCenter = from.catId === to.catId ? clusterById.get(from.catId) : null;
             this._addSequenceEdge(
                 { x: from.pos[0], y: from.pos[1] },
                 { x: to.pos[0], y: to.pos[1] },
                 {
+                    fromId: edge.fromId,
+                    toId: edge.toId,
                     color: 0x2f73b7,
                     dashSize: 34,
                     gapSize: 29,
@@ -1005,10 +1095,26 @@ export class Scene3D {
                 },
             );
         });
+        this._applyVisibility();
     }
 
     clearSequenceEdges() {
         if (this.sequenceGroup) this._clearGroup(this.sequenceGroup);
+        this._activeSequences = null;
+        this._sequencePointIds = new Set();
+        if (this._state && this._visibilityOrder) this._applyVisibility();
+    }
+
+    _syncSequenceVisibility() {
+        if (!this.sequenceGroup) return;
+        const byId = new Map(this.treeMeta.map(meta => [meta.id, meta]));
+        for (const object of this.sequenceGroup.children) {
+            const { fromId, toId, baseOpacity } = object.userData;
+            if (!fromId || !toId) continue;
+            const from = byId.get(fromId), to = byId.get(toId);
+            object.visible = Boolean(from?.targetVisible && to?.targetVisible);
+            object.material.opacity = baseOpacity * Math.min(from?.fadeOpacity || 0, to?.fadeOpacity || 0);
+        }
     }
 
     _sequencePointClearance(meta) {
@@ -1116,6 +1222,7 @@ export class Scene3D {
             depthTest: true,
         });
         const line = new THREE.Line(geometry, material);
+        line.userData = { fromId: options.fromId, toId: options.toId, baseOpacity: options.opacity };
         line.computeLineDistances();
         line.renderOrder = options.renderOrder;
         this.sequenceGroup.add(line);
@@ -1139,6 +1246,7 @@ export class Scene3D {
             depthTest: true,
         });
         const arrow = new THREE.Mesh(arrowGeometry, arrowMaterial);
+        arrow.userData = { fromId: options.fromId, toId: options.toId, baseOpacity: options.arrowOpacity };
         arrow.renderOrder = options.renderOrder + 1;
         this.sequenceGroup.add(arrow);
     }
@@ -1170,7 +1278,11 @@ export class Scene3D {
     }
 
     /* ============ 公共接口 ============ */
-    render() {
+    render(now = performance.now()) {
+        this._advanceTreeFades();
+        this._advanceTreeScales();
+        this._syncSequenceVisibility();
+        if (this._nextTitleRevealAt != null && now >= this._nextTitleRevealAt) this._updateLabelPositions(now);
         // 天空球跟随相机，永远在背景、不被裁剪
         if (this._sky) this._sky.position.copy(this.camera.position);
         // 地面跟随相机 xy（高度不变），使圆盘永远延伸到地平线、不露出边缘（替代雾的天际线方案）
@@ -1190,6 +1302,7 @@ export class Scene3D {
     }
     resize(w, h) {
         const previousBest = this._best;
+        const previousRatio = this.getZoomInfo().ratio;
         const wasOverview = previousBest && this._state
             && Math.abs(this._state.r - previousBest.r) < 1
             && Math.abs(this._state.target.x - previousBest.target.x) < 1
@@ -1199,7 +1312,7 @@ export class Scene3D {
         this.renderer.setSize(w, h);
         this.camera.aspect = w / h;
         this.camera.updateProjectionMatrix();
-        this._computeBestView();
+        this._computeBestView(wasOverview);
         if (wasOverview) {
             const best = this._best;
             this._state.theta = best.theta;
@@ -1210,7 +1323,9 @@ export class Scene3D {
             this._needsVisRefresh = true;
             this._updateCamera();
         } else {
-            this._updateLabelPositions();
+            this._state.r = Math.max(250, Math.min(this._maxRadius, this._best.r / previousRatio));
+            this._needsVisRefresh = true;
+            this._updateCamera();
         }
     }
 
@@ -1223,7 +1338,10 @@ export class Scene3D {
         const rc = new THREE.Raycaster();
         rc.setFromCamera(new THREE.Vector2(mx, my), this.camera);
         // 先检测 3D 树
-        const treeHits = rc.intersectObjects([this.highGroup, this.originMarkerGroup], true);
+        const interactive = this.treeMeta.filter(m => m.targetVisible && m.fadeOpacity >= 0.15 && m.mesh.visible);
+        const pickableObjects = interactive.flatMap(m => m.originMarker ? [m.mesh, m.originMarker] : [m.mesh]);
+        this.originMarkerGroup.updateMatrixWorld();
+        const treeHits = rc.intersectObjects(pickableObjects, true);
         if (treeHits.length > 0) {
             let obj = treeHits[0].object;
             while (obj) { if (obj.userData && obj.userData.type === "tree") return obj.userData.id; obj = obj.parent; }
@@ -1302,7 +1420,7 @@ export class Scene3D {
     highlightTree(kpId) {
         this._clearGroup(this.highlightGroup);
         const m = this.treeMeta.find(t => t.id === kpId);
-        if (!m) return;
+        if (!m?.targetVisible || m.fadeOpacity < 0.15) return;
         let hx, hy;
         if (this._currentLevel >= 3) {
             const lv = this.layout.levels[this._currentLevel];
@@ -1324,8 +1442,8 @@ export class Scene3D {
             hx = m.mesh.position.x;
             hy = m.mesh.position.y;
         }
-        const sf = Math.max(0.02, Math.min(1.0, this._state.r * 0.7 * 0.05 / 300));
-        const hl = createTree({ seed: m.seed, scale: m.scale * 300 * sf * 1.15, domainColor: m.domainColor, lod: "high" });
+        const sf = m.displayScale || 0.72;
+        const hl = createTree({ seed: m.seed, scale: m.scale * 300 * sf * 1.15, domainColor: m.domainColor, lod: "high", treeType: m.treeType });
         hl.rotation.x = Math.PI / 2; hl.position.set(hx, hy, 0);
         hl.traverse(c => { if (c.isMesh && c.material.emissive) { c.material.emissive.set(m.domainColor); c.material.emissiveIntensity = 0.4; } });
         this.highlightGroup.add(hl); this.highlightGroup.visible = true;
@@ -1333,8 +1451,86 @@ export class Scene3D {
 
     unhighlightAll() { this._clearGroup(this.highlightGroup); this.highlightGroup.visible = false; }
 
-    // 由内容包围盒推导：平移限位框 _panBox + 最佳视角 _best（框住整片森林、居中、舒服倾斜）
-    _computeBestView() {
+    _overviewGroves(layout) {
+        const labels = new Map(this._labelEls.map(label => [label.id, label]));
+        return layout.domains.map(domain => {
+            const center = domain.label_pos || [2000, 1500];
+            const vertices = [...domain.polygon, ...layout.points.filter(point => {
+                const kp = this.data.kpById[point.id];
+                return this.data.catById[kp?.category_id]?.domain_id === domain.id;
+            }).map(point => point.pos)];
+            if (!vertices.length) vertices.push([center[0] - 200, center[1] - 200], [center[0] + 200, center[1] + 200]);
+            const bounds = [Math.min(...vertices.map(p => p[0])) - center[0], Math.max(...vertices.map(p => p[0])) - center[0],
+                Math.min(...vertices.map(p => p[1])) - center[1], Math.max(...vertices.map(p => p[1])) - center[1]];
+            return { id: domain.id, center, bounds, radius: [
+                Math.max(Math.abs(bounds[0]), Math.abs(bounds[1]), 200),
+                Math.max(Math.abs(bounds[2]), Math.abs(bounds[3]), 200),
+            ], labelSize: [labels.get(domain.id)?.el.offsetWidth || 180, labels.get(domain.id)?.el.offsetHeight || 40] };
+        });
+    }
+
+    _arrangeOverview() {
+        if (!this._baseLayout || !this._labelEls?.length) return;
+        const width = this.container.clientWidth, height = this.container.clientHeight;
+        if (width < 40 || height < 40) return;
+        const nominalColumns = this._labelEls.length <= 3 ? (width < 520 ? 1 : 2)
+            : Math.max(1, Math.min(Math.ceil(Math.sqrt(this._labelEls.length * width / height * 0.45)), Math.floor(width / 160)));
+        const maxWidth = Math.min(width - 32, width < 600 ? 210 : 260, Math.max(140, width / nominalColumns - 24));
+        for (const label of this._labelEls) label.el.style.setProperty("--forest-domain-max-width", `${maxWidth}px`);
+        const labels = new Map(this._labelEls.map(label => [label.id, label]));
+        const groves = this._overviewGroves(this._baseLayout);
+        const { offsets, radius } = arrangeOverviewGroves(groves, width, height, this.camera.fov);
+        this._overviewFitRadius = radius;
+        const baseDomains = new Map(this._baseLayout.domains.map(domain => [domain.id, domain]));
+        const basePoints = new Map(this._baseLayout.points.map(point => [point.id, point]));
+        for (const domain of this.layout.domains) {
+            const base = baseDomains.get(domain.id);
+            const [dx, dy] = offsets.get(domain.id) || [0, 0];
+            domain.label_pos = [base.label_pos[0] + dx, base.label_pos[1] + dy];
+            domain.polygon = base.polygon.map(([x, y]) => [x + dx, y + dy]);
+            for (const object of this._domainObjects.get(domain.id) || []) {
+                object.position.x = dx;
+                object.position.y = dy;
+            }
+            const label = labels.get(domain.id);
+            if (label) { label.pos = domain.label_pos; label.poly = domain.polygon; }
+        }
+        const pointsById = new Map(this.layout.points.map(point => [point.id, point]));
+        for (const meta of this.treeMeta) {
+            const base = basePoints.get(meta.id);
+            const domainId = this.data.catById[meta.catId]?.domain_id || meta.catId;
+            const [dx, dy] = offsets.get(domainId) || [0, 0];
+            meta.pos = [base.pos[0] + dx, base.pos[1] + dy];
+            pointsById.get(meta.id).pos = [...meta.pos];
+            meta.mesh.position.set(meta.pos[0], meta.pos[1], meta.mesh.position.z);
+            if (meta.originMarker) meta.originMarker.position.set(meta.pos[0], meta.pos[1], meta.originMarker.position.z);
+        }
+        for (const category of this.layout.categories || []) {
+            const base = this._baseLayout.categories.find(item => item.id === category.id);
+            if (!base) continue;
+            const [dx, dy] = offsets.get(this.data.catById[category.id]?.domain_id) || [0, 0];
+            if (base.polygon) category.polygon = base.polygon.map(([x, y]) => [x + dx, y + dy]);
+            if (base.label_pos) category.label_pos = [base.label_pos[0] + dx, base.label_pos[1] + dy];
+        }
+        this._catPolygons = (this.layout.categories || []).filter(category => category.polygon)
+            .map(category => ({ id: category.id, poly: category.polygon }));
+        // Paths must use the same translated coordinates as their trees.
+        if (this._state) {
+            const sequence = this._activeSequences;
+            const path = [...(this._learningPathIds || [])];
+            if (sequence) this.setSequenceEdges(sequence);
+            if (path.length) this.setLearningPath(path);
+            this.unhighlightAll();
+        }
+    }
+
+    // 由内容包围盒推导平移范围与最佳视角；只有回到全貌或全貌resize才重排。
+    _computeBestView(reflow = false) {
+        if (reflow) this._arrangeOverview();
+        else if (this._baseLayout && this._labelEls?.length) {
+            this._overviewFitRadius = arrangeOverviewGroves(this._overviewGroves(this.layout),
+                this.container.clientWidth, this.container.clientHeight, this.camera.fov, false).radius;
+        }
         const pts = this.layout.points || [];
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
         for (const p of pts) {
@@ -1358,7 +1554,11 @@ export class Scene3D {
         this._panBox = { minX: minX - mx, maxX: maxX + mx, minY: minY - my, maxY: maxY + my };
         const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
         // 距离按 FOV 反算，使竖直与水平跨度都框得住，再留边距
-        const r = this._frameRadius(spanX, spanY, 1.16);
+        const r = this._overviewFitRadius || this._frameRadius(spanX, spanY, 1.16);
+        this._maxRadius = Math.max(12000, r * 1.8);
+        this.camera.far = Math.max(22000, this._maxRadius * 3);
+        this.camera.updateProjectionMatrix();
+        if (this._ground) this._ground.scale.setScalar(Math.max(1, (r + Math.max(spanX, spanY)) / GROUND_RADIUS));
         // phi 默认自然 3/4 俯视森林、露出一小截天空；用户右键上拖可继续抬头直到仰望天空
         this._best = { theta: -Math.PI / 2, phi: 0.9, r, target: { x: cx, y: cy } };
     }
@@ -1412,6 +1612,7 @@ export class Scene3D {
 
     // 重置 / 初始「最佳视角」：显式设定 theta/phi/r/target 四量，并复位 target（修复旧 bug）
     resetView() {
+        this._computeBestView(true);
         const b = this._best || { theta: -Math.PI / 2, phi: 0.9, r: 5000, target: { x: CANVAS_W / 2, y: CANVAS_H / 2 } };
         this._state.theta = b.theta;
         this._state.phi = b.phi;

@@ -3,13 +3,17 @@ import type { MutableRefObject } from "react";
 import {
   ArrowLeft,
   BookOpen,
+  LocateFixed,
   ListOrdered,
   Loader2,
+  Minus,
   PlayCircle,
+  Plus,
   RotateCcw,
   Search,
 } from "lucide-react";
 import { buildSceneInputs, normalizeForestIndex } from "@/course/forest/forestAdapter";
+import { createForestLayout } from "@/course/forest/forestLayout";
 import { isQuestionBankCourse } from "@/course/forest/questionPresentation";
 import { formatVideoTime } from "./CourseVideoClips";
 import type {
@@ -24,6 +28,20 @@ import type {
 // @ts-expect-error The vendor module is JavaScript without declaration files.
 import { Scene3D } from "@/course/forest/vendor/scene3d.js";
 import "./courseForest.css";
+import "./forestScene.css";
+import "./forestControls.css";
+
+type ZoomInfo = {
+  level: "far" | "middle" | "near";
+  ratio: number;
+  percent: number;
+  visiblePoints: number;
+  totalPoints: number;
+};
+
+const INITIAL_ZOOM: ZoomInfo = {
+  level: "far", ratio: 1, percent: 100, visiblePoints: 0, totalPoints: 0,
+};
 
 type SceneHandle = {
   render: () => void;
@@ -33,6 +51,11 @@ type SceneHandle = {
   flyToCluster: (id: string) => void;
   resetView: () => void;
   setHover: (id: string | null) => void;
+  setSelected: (id: string | null) => void;
+  zoomBy: (factor: number) => void;
+  getZoomInfo: () => ZoomInfo;
+  focusOverview: () => void;
+  focusNear: (id?: string) => void;
   setSequenceEdges: (sequences: ForestSequences) => void;
   clearSequenceEdges: () => void;
   dispose: () => void;
@@ -65,11 +88,26 @@ export function CourseForestViewport({
   const [showSequences, setShowSequences] = useState(false);
   const [sequenceLayer, setSequenceLayer] = useState<SequenceLayer>("cluster");
   const [focusedClusterId, setFocusedClusterId] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<ZoomInfo>(INITIAL_ZOOM);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
   const mountedRef = useRef(true);
   const requestRef = useRef(0);
   const sceneRef = useRef<SceneHandle | null>(null);
   const courseApi = `/api/courses/${encodeURIComponent(course.id)}`;
   const isQuestionBank = isQuestionBankCourse(course);
+
+  useEffect(() => {
+    const toolbar = toolbarRef.current;
+    if (!toolbar) return;
+    const updateInset = () => sectionRef.current?.style.setProperty(
+      "--forest-toolbar-height", `${toolbar.getBoundingClientRect().height}px`,
+    );
+    updateInset();
+    const observer = new ResizeObserver(updateInset);
+    observer.observe(toolbar);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     // React StrictMode deliberately mounts, cleans up, and mounts once more in
@@ -92,7 +130,7 @@ export function CourseForestViewport({
       const nextIndex = normalizeForestIndex(payload);
       if (!nextIndex) throw new Error("课程索引格式无效");
       if (!mountedRef.current || requestId !== requestRef.current) return;
-      setIndex(nextIndex);
+      setIndex(createForestLayout(nextIndex));
     } catch (error) {
       if (!mountedRef.current || requestId !== requestRef.current) return;
       setLoadError(error instanceof Error ? error.message : "课程索引加载失败");
@@ -111,8 +149,22 @@ export function CourseForestViewport({
     setShowSequences(false);
     setSequenceLayer("cluster");
     setFocusedClusterId(null);
+    setQuery("");
+    setZoom(INITIAL_ZOOM);
     void loadIndex();
   }, [loadIndex]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const next = sceneRef.current?.getZoomInfo();
+      if (!next) return;
+      setZoom(previous => previous.percent === next.percent
+        && previous.level === next.level
+        && previous.visiblePoints === next.visiblePoints
+        && previous.totalPoints === next.totalPoints ? previous : next);
+    }, 180);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const onCourseDataChanged = (event: Event) => {
@@ -258,6 +310,7 @@ export function CourseForestViewport({
       const point = index?.points.find((item) => item.id === pointId);
       if (!point) return;
       setQuery("");
+      sceneRef.current?.setSelected(point.id);
       onOpenPoint(point);
     },
     [index, onOpenPoint]
@@ -265,10 +318,29 @@ export function CourseForestViewport({
 
   const videoPoints = index?.points.filter((point) => (point.videoClipCount ?? 0) > 0) ?? [];
   const videoCoverage = index?.videoCoverage;
+  const overview = () => {
+    setFocusedClusterId(null);
+    if (sequenceCounts.cluster > 0) setSequenceLayer("cluster");
+    else setShowSequences(false);
+    sceneRef.current?.setSelected(null);
+    sceneRef.current?.focusOverview();
+  };
+  const setView = (level: ZoomInfo["level"]) => {
+    if (level === "far") overview();
+    else if (level === "near") sceneRef.current?.focusNear();
+    else {
+      const current = sceneRef.current?.getZoomInfo();
+      if (current) sceneRef.current?.zoomBy(1.2 / current.ratio);
+    }
+  };
+  const detailLabel = zoom.ratio < 1.12 ? "簇总览 · 一级标题"
+    : zoom.ratio < 1.28 ? "逐步展开 · 关键词"
+      : zoom.ratio < 1.45 ? "逐步展开 · 简短标题"
+      : zoom.ratio < 1.85 ? "逐步展开 · 更多标题" : "完整展开 · 完整标题";
 
   return (
-    <section className="course-forest" aria-label={`${course.title}${isQuestionBank ? "问题图谱" : "知识森林"}`}>
-      <div className="course-forest__toolbar">
+    <section ref={sectionRef} className="course-forest" aria-label={`${course.title}${isQuestionBank ? "问题图谱" : "知识森林"}`}>
+      <div ref={toolbarRef} className="course-forest__toolbar">
         <button
           type="button"
           className="course-forest__back-button"
@@ -281,7 +353,7 @@ export function CourseForestViewport({
         <div className="course-forest__course-title">
           <BookOpen aria-hidden="true" size={18} />
           <div>
-            <strong>{course.title}</strong>
+            <strong title={course.title}>{course.title}</strong>
             <span>
               {index
                 ? isQuestionBank
@@ -381,12 +453,7 @@ export function CourseForestViewport({
         <button
           type="button"
           className="course-forest__icon-button"
-          onClick={() => {
-            setFocusedClusterId(null);
-            if (sequenceCounts.cluster > 0) setSequenceLayer("cluster");
-            else setShowSequences(false);
-            sceneRef.current?.resetView();
-          }}
+          onClick={overview}
           title="重置视图"
           aria-label="重置视图"
         >
@@ -412,6 +479,45 @@ export function CourseForestViewport({
           <Loader2 aria-hidden="true" size={14} />
           正在同步课程数据
         </div>
+      )}
+
+      {index && hasForestData && (
+        <>
+          <div className="course-forest__map-tools" role="group" aria-label="地图缩放控制">
+            <button type="button" aria-label="放大地图" title="放大" onClick={() => sceneRef.current?.zoomBy(1.2)}>
+              <Plus aria-hidden="true" size={18} />
+            </button>
+            <span aria-label="当前缩放比例">{zoom.percent}%</span>
+            <button type="button" aria-label="缩小地图" title="缩小" onClick={() => sceneRef.current?.zoomBy(1 / 1.2)}>
+              <Minus aria-hidden="true" size={18} />
+            </button>
+            <hr />
+            <button type="button" aria-label="回到森林全貌" title="回到森林全貌" onClick={overview}>
+              <LocateFixed aria-hidden="true" size={18} />
+            </button>
+          </div>
+          <footer className="course-forest__map-footer">
+            <div className="course-forest__map-hint">
+              <span>拖动平移 · 右键拖动旋转 · 滚轮缩放</span>
+              <small>放大逐步展开，点击树木{isQuestionBank ? "查看题目" : "阅读知识点"}</small>
+            </div>
+            <div className="course-forest__view-modes" role="group" aria-label="地图缩放层级">
+              {([
+                ["far", "森林全貌"],
+                ["middle", "探索林地"],
+                ["near", isQuestionBank ? "细看题目" : "细看知识"],
+              ] as const).map(([level, label]) => (
+                <button key={level} type="button" aria-pressed={zoom.level === level} onClick={() => setView(level)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="course-forest__level-note">
+              {detailLabel}
+              <span>已展开 {zoom.visiblePoints} / {zoom.totalPoints} {isQuestionBank ? "道题" : "个知识点"}</span>
+            </div>
+          </footer>
+        </>
       )}
 
       {index && hasForestData && !legendHidden && (
@@ -558,6 +664,7 @@ function ForestScene({
       pointerDownX = event.clientX;
       pointerDownY = event.clientY;
       isDragging = true;
+      scene.setHover(null);
     };
     const onPointerMove = (event: PointerEvent) => {
       if (isDragging) return;
@@ -568,6 +675,10 @@ function ForestScene({
     const onPointerUp = () => {
       isDragging = false;
     };
+    const onPointerLeave = () => {
+      scene.setHover(null);
+      container.style.cursor = "grab";
+    };
     const onClick = (event: MouseEvent) => {
       if (Math.abs(event.clientX - pointerDownX) > 6 || Math.abs(event.clientY - pointerDownY) > 6) return;
       const pointId = scene.raycast(event.clientX, event.clientY);
@@ -576,6 +687,7 @@ function ForestScene({
 
     container.addEventListener("pointerdown", onPointerDown);
     container.addEventListener("pointermove", onPointerMove);
+    container.addEventListener("pointerleave", onPointerLeave);
     window.addEventListener("pointerup", onPointerUp);
     container.addEventListener("click", onClick);
 
@@ -585,6 +697,7 @@ function ForestScene({
       resizeObserver.disconnect();
       container.removeEventListener("pointerdown", onPointerDown);
       container.removeEventListener("pointermove", onPointerMove);
+      container.removeEventListener("pointerleave", onPointerLeave);
       window.removeEventListener("pointerup", onPointerUp);
       container.removeEventListener("click", onClick);
       scene.dispose();
@@ -601,7 +714,7 @@ function ForestScene({
     } else {
       scene.clearSequenceEdges();
     }
-  }, [sceneRef, sequences]);
+  }, [index, sceneRef, sequences]);
 
   return <div ref={containerRef} className="course-forest__canvas" aria-label={ariaLabel} />;
 }

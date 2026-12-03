@@ -8,6 +8,9 @@ export type ForestPoint = {
   difficulty?: string;
   importance?: number;
   keyTerms?: string[];
+  related?: string[];
+  /** Optional authored keyword / short / detailed labels; full title remains canonical. */
+  titleStages?: [string, string, string];
   videoClipCount?: number;
   pos: [number, number];
   scale?: number;

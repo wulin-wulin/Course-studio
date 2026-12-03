@@ -1,123 +1,120 @@
-/**
- * 3D 树工厂 —— 简约几何抽象风格（五棱台树干 + 多面体树冠）。
- *
- * 约定:
- *   createTree({ seed, scale, domainColor, lod }) → THREE.Object3D
- *
- *   seed:        知识点 id 派生的数值种子（树形稳定可复现）
- *   scale:       ~12–40，由 importance × 20 计算
- *   domainColor: 所属板块的 HEX 颜色（用于树冠着色）
- *   lod:         "high" | "medium" | "low"（视缩放级别自动设置）
+﻿/**
+ * Shared forest trees: rounded crowns, layered pines, and slender poplars.
+ * createTree({ seed, scale, domainColor, lod, treeType? }) returns a Y-up THREE.Group.
+ * `scale` remains the caller's world-space height so picking and zoom stay aligned.
  */
-
 import * as THREE from "three";
 
-/* ── 基于 seed 的伪随机 ── */
 function seededRandom(seed) {
-    let s = seed;
-    return function () {
-        s = (s * 16807 + 0) % 2147483647;
-        return (s - 1) / 2147483646;
+    let state = Math.abs(Math.trunc(Number(seed) || 1)) % 2147483647 || 1;
+    // Adjacent point IDs often hash to adjacent seeds; warm up before choosing shape.
+    state = (state * 16807) % 2147483647;
+    state = (state * 16807) % 2147483647;
+    return () => {
+        state = (state * 16807) % 2147483647;
+        return (state - 1) / 2147483646;
     };
 }
 
-/* ── 颜色变体：略微调亮/调暗 ── */
-function varyColor(hex, rand, amount = 0.12) {
-    const r = parseInt(hex.slice(1, 3), 16);
-    const g = parseInt(hex.slice(3, 5), 16);
-    const b = parseInt(hex.slice(5, 7), 16);
-    const d = (rand() - 0.5) * 2 * amount;
-    const clamp = (v) => Math.min(255, Math.max(0, Math.round(v * (1 + d))));
-    const hr = clamp(r).toString(16).padStart(2, "0");
-    const hg = clamp(g).toString(16).padStart(2, "0");
-    const hb = clamp(b).toString(16).padStart(2, "0");
-    return `#${hr}${hg}${hb}`;
+// Match the original forest: use the chapter color with a small RGB brightness variation.
+function leafColor(domainColor, random) {
+    // Preserve the old palette draw so this color edit keeps tree orientation and shape stable.
+    random();
+    const hex = new THREE.Color(domainColor || "#888888").getHexString();
+    const variation = (random() - 0.5) * 2 * 0.06;
+    const channels = [0, 2, 4].map(offset => {
+        const value = parseInt(hex.slice(offset, offset + 2), 16);
+        return Math.min(255, Math.max(0, Math.round(value * (1 + variation))))
+            .toString(16).padStart(2, "0");
+    });
+    return new THREE.Color(`#${channels.join("")}`);
 }
 
-const TRUNK_COLOR = "#6b4a2f";
-
-function foliageMat(color) {
-    return new THREE.MeshStandardMaterial({ color, roughness: 0.78, flatShading: true });
+function leafMaterial(color) {
+    return new THREE.MeshStandardMaterial({ color, roughness: 0.94, metalness: 0, flatShading: true });
 }
 
-// 锥度树干（底粗顶细），返回树干高度
-function addTrunk(group, h, frac, rBottom) {
-    const th = h * frac;
-    const geo = new THREE.CylinderGeometry(rBottom * 0.55, rBottom, th, 6);
-    const trunk = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: TRUNK_COLOR, roughness: 0.9, flatShading: true }));
-    trunk.position.y = th / 2;
-    group.add(trunk);
-    return th;
+function addMesh(group, geometry, material, position, scale) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(...position);
+    if (scale) mesh.scale.set(...scale);
+    mesh.userData.treePart = "foliage";
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    return mesh;
 }
 
-/**
- * 主入口：按 seed 确定性地从几种自然树型中挑一种（针叶松 / 阔叶圆冠 / 高瘦杨树），
- * 低多边形 + 平面着色，保持轻量与统一画风，但读起来明确是「树」而非几何块。
- */
-export function createTree({ seed, scale, domainColor, lod }) {
-    const rand = seededRandom(seed);
-    const h = scale;                      // 树总高（世界坐标，Y 朝上；调用方再转成世界 Z 朝上）
-    const canopyColor = varyColor(domainColor, rand, 0.06);
+function addTrunk(group, height, pine, segments, poplar = false) {
+    const trunkHeight = height * (poplar ? 0.50 : pine ? 0.40 : 0.59);
+    const radius = height * (poplar ? 0.028 : pine ? 0.033 : 0.037);
+    const material = new THREE.MeshStandardMaterial({ color: "#8e7055", roughness: 1, flatShading: true });
+    addMesh(group, new THREE.CylinderGeometry(radius * 0.56, radius, trunkHeight, segments),
+        material, [0, trunkHeight / 2, 0]).userData.treePart = "trunk";
+}
+
+function addRoundedCrown(group, height, color, lod, random) {
+    const low = lod === "low";
+    const medium = lod === "medium";
+    // Modest latitude/longitude spheres stay rounded even at the furthest level.
+    const widthSegments = low ? 7 : 9;
+    const heightSegments = low ? 4 : 6;
+    const crown = leafMaterial(color);
+    if (low) {
+        addMesh(group, new THREE.SphereGeometry(height * 0.32, widthSegments, heightSegments),
+            crown, [0, height * 0.69, 0], [1, 0.97, 0.94]);
+        return;
+    }
+    const sunlit = leafMaterial(color.clone().offsetHSL(0, -0.015, 0.035));
+    addMesh(group, new THREE.SphereGeometry(height * 0.29, widthSegments, heightSegments),
+        sunlit, [height * 0.025, height * 0.72, -height * 0.015], [0.94, 0.98, 0.96]);
+    const side = random() > 0.5 ? 1 : -1;
+    addMesh(group, new THREE.SphereGeometry(height * 0.235, widthSegments, heightSegments),
+        crown, [-side * height * 0.165, height * 0.60, height * 0.025], [1, 0.97, 0.95]);
+    if (!medium) {
+        addMesh(group, new THREE.SphereGeometry(height * 0.215, widthSegments, heightSegments),
+            crown, [side * height * 0.18, height * 0.61, height * 0.06], [0.96, 1, 0.94]);
+    }
+}
+
+function addPineCrown(group, height, color, lod) {
+    const low = lod === "low";
+    const segments = low ? 7 : 9;
+    const lower = leafMaterial(color);
+    const upper = leafMaterial(color.clone().offsetHSL(0, -0.015, 0.035));
+    const tiers = low
+        ? [[0.285, 0.52, 0.53], [0.18, 0.43, 0.79]]
+        : [[0.285, 0.46, 0.50], [0.225, 0.42, 0.67], [0.155, 0.36, 0.84]];
+    tiers.forEach(([radius, tierHeight, y], index) => {
+        const mesh = addMesh(group, new THREE.ConeGeometry(height * radius, height * tierHeight, segments),
+            index === tiers.length - 1 ? upper : lower, [0, height * y, 0]);
+        mesh.rotation.y = index * 0.34;
+    });
+}
+
+function addPoplarCrown(group, height, color, lod) {
+    // A narrow upright oval restores the original third tree silhouette.
+    // Crown bottom .32h / top 1.00h leaves a visible trunk without oversizing the tree.
+    const low = lod === "low";
+    addMesh(group, new THREE.SphereGeometry(height * 0.20, low ? 7 : 9, low ? 5 : 8),
+        leafMaterial(color), [0, height * 0.66, 0], [0.90, 1.70, 0.85]);
+}
+
+export function createTree({ seed, scale, domainColor, lod = "high", treeType }) {
+    const random = seededRandom(seed);
+    const archetype = random();
+    const variant = ["pine", "round", "poplar"].includes(treeType)
+        ? treeType : archetype < 0.30 ? "pine" : archetype >= 0.75 ? "poplar" : "round";
+    const pine = variant === "pine";
+    const poplar = variant === "poplar";
+    const requestedHeight = Number.isFinite(scale) && scale > 0 ? scale : 24;
+    const height = requestedHeight * (0.94 + random() * 0.10);
+    const color = leafColor(domainColor, random);
     const group = new THREE.Group();
-
-    /* ── LOW LOD: 树干 + 单个圆润树冠 ── */
-    if (lod === "low") {
-        const th = addTrunk(group, h, 0.3, h * 0.05);
-        const r = h * 0.3;
-        const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), foliageMat(canopyColor));
-        blob.position.y = th + r * 0.7;
-        group.add(blob);
-        group.rotation.y = rand() * Math.PI * 2;
-        return group;
-    }
-
-    const detail = lod === "high" ? 1 : 0;   // high 用细分球，更圆润；medium 保持粗面
-    const archetype = rand();
-
-    if (archetype < 0.4) {
-        /* ── 针叶松：多层堆叠圆锥（经典三角松树） ── */
-        const th = addTrunk(group, h, 0.24, h * 0.05);
-        const tiers = lod === "high" ? 3 : 2;
-        const baseR = h * 0.32;
-        const tierH = h * 0.42;
-        const tColor = varyColor(canopyColor, rand, 0.05);
-        let y = th * 0.92;
-        for (let i = 0; i < tiers; i++) {
-            const f = i / tiers;
-            const r = baseR * (1 - f * 0.5);
-            const cone = new THREE.Mesh(new THREE.ConeGeometry(r, tierH, 7), foliageMat(varyColor(tColor, rand, 0.05)));
-            cone.position.y = y + tierH * 0.4;
-            cone.rotation.y = rand() * Math.PI;
-            group.add(cone);
-            y += tierH * 0.42;
-        }
-    } else if (archetype < 0.75) {
-        /* ── 阔叶圆冠：主冠 + 顶部小冠，圆润饱满 ── */
-        const th = addTrunk(group, h, 0.4, h * 0.055);
-        const r = h * 0.33;
-        const main = new THREE.Mesh(new THREE.IcosahedronGeometry(r, detail), foliageMat(canopyColor));
-        main.position.y = th + r * 0.7;
-        main.scale.set(1, 0.92, 1);
-        main.rotation.set(rand() * 0.4, rand() * Math.PI * 2, rand() * 0.4);
-        group.add(main);
-        if (lod === "high") {
-            const r2 = r * 0.6;
-            const top = new THREE.Mesh(new THREE.IcosahedronGeometry(r2, detail), foliageMat(varyColor(canopyColor, rand, 0.1)));
-            top.position.set((rand() - 0.5) * r * 0.5, th + r * 1.2, (rand() - 0.5) * r * 0.5);
-            top.rotation.y = rand() * Math.PI;
-            group.add(top);
-        }
-    } else {
-        /* ── 高瘦杨树：纵向拉长的椭圆冠 ── */
-        const th = addTrunk(group, h, 0.5, h * 0.045);
-        const r = h * 0.2;
-        const canopy = new THREE.Mesh(new THREE.IcosahedronGeometry(r, detail), foliageMat(canopyColor));
-        canopy.position.y = th + r * 1.35;
-        canopy.scale.set(1, 1.9, 1);
-        canopy.rotation.y = rand() * Math.PI;
-        group.add(canopy);
-    }
-
-    group.rotation.y = rand() * Math.PI * 2;
+    group.rotation.y = random() * Math.PI * 2;
+    addTrunk(group, height, pine, lod === "low" ? 5 : 7, poplar);
+    if (pine) addPineCrown(group, height, color, lod);
+    else if (poplar) addPoplarCrown(group, height, color, lod);
+    else addRoundedCrown(group, height, color, lod, random);
     return group;
 }
