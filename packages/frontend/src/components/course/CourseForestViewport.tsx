@@ -51,6 +51,7 @@ type SceneHandle = {
   flyToCluster: (id: string) => void;
   resetView: () => void;
   setHover: (id: string | null) => void;
+  onPointClick: (callback: (id: string) => void) => void;
   setSelected: (id: string | null) => void;
   zoomBy: (factor: number) => void;
   getZoomInfo: () => ZoomInfo;
@@ -498,7 +499,8 @@ export function CourseForestViewport({
           </div>
           <footer className="course-forest__map-footer">
             <div className="course-forest__map-hint">
-              <span>拖动平移 · 右键拖动旋转 · 滚轮缩放</span>
+              <span className="course-forest__desktop-hint">拖动平移 · 右键拖动旋转 · 滚轮缩放</span>
+              <span className="course-forest__touch-hint">单指拖动 · 双指缩放 · 轻点树木</span>
               <small>放大逐步展开，点击树木{isQuestionBank ? "查看题目" : "阅读知识点"}</small>
             </div>
             <div className="course-forest__view-modes" role="group" aria-label="地图缩放层级">
@@ -640,6 +642,7 @@ function ForestScene({
     const { layout, data } = buildSceneInputs(index);
     const scene = new Scene3D(container, layout, data) as SceneHandle;
     sceneRef.current = scene;
+    scene.onPointClick(id => onPointClickRef.current(id));
 
     let animationFrame = 0;
     const render = () => {
@@ -657,49 +660,10 @@ function ForestScene({
     // with an invalid projection in some browsers.
     const resizeFrame = window.requestAnimationFrame(resize);
 
-    let pointerDownX = 0;
-    let pointerDownY = 0;
-    let isDragging = false;
-    const onPointerDown = (event: PointerEvent) => {
-      pointerDownX = event.clientX;
-      pointerDownY = event.clientY;
-      isDragging = true;
-      scene.setHover(null);
-    };
-    const onPointerMove = (event: PointerEvent) => {
-      if (isDragging) return;
-      const pointId = scene.raycast(event.clientX, event.clientY);
-      scene.setHover(pointId);
-      container.style.cursor = pointId ? "pointer" : "grab";
-    };
-    const onPointerUp = () => {
-      isDragging = false;
-    };
-    const onPointerLeave = () => {
-      scene.setHover(null);
-      container.style.cursor = "grab";
-    };
-    const onClick = (event: MouseEvent) => {
-      if (Math.abs(event.clientX - pointerDownX) > 6 || Math.abs(event.clientY - pointerDownY) > 6) return;
-      const pointId = scene.raycast(event.clientX, event.clientY);
-      if (pointId) onPointClickRef.current(pointId);
-    };
-
-    container.addEventListener("pointerdown", onPointerDown);
-    container.addEventListener("pointermove", onPointerMove);
-    container.addEventListener("pointerleave", onPointerLeave);
-    window.addEventListener("pointerup", onPointerUp);
-    container.addEventListener("click", onClick);
-
     return () => {
       window.cancelAnimationFrame(animationFrame);
       window.cancelAnimationFrame(resizeFrame);
       resizeObserver.disconnect();
-      container.removeEventListener("pointerdown", onPointerDown);
-      container.removeEventListener("pointermove", onPointerMove);
-      container.removeEventListener("pointerleave", onPointerLeave);
-      window.removeEventListener("pointerup", onPointerUp);
-      container.removeEventListener("click", onClick);
       scene.dispose();
       container.replaceChildren();
       if (sceneRef.current === scene) sceneRef.current = null;
@@ -716,7 +680,7 @@ function ForestScene({
     }
   }, [index, sceneRef, sequences]);
 
-  return <div ref={containerRef} className="course-forest__canvas" aria-label={ariaLabel} />;
+  return <div ref={containerRef} className="course-forest__canvas" aria-label={`${ariaLabel}；单指拖动平移，双指缩放，轻点树木阅读`} />;
 }
 
 function ForestLoading({ questionBank }: { questionBank: boolean }) {

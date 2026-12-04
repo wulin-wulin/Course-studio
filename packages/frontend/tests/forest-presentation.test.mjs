@@ -393,3 +393,56 @@ test("ordinary, hovered, selected and path titles cannot precede a visible paren
   assert.ok(points.every(p => p.label.style.visibility === "visible"));
   assert.equal(path.el.style.display, "");
 });
+
+test("published forest pans and pinches on touch without navigating after a gesture", () => {
+  class Surface extends EventTarget {
+    style = { touchAction: "", cursor: "",
+      getPropertyValue() { return this.touchAction; }, getPropertyPriority() { return ""; },
+      setProperty(name, value) { this.touchAction = value; }, removeProperty() { this.touchAction = ""; } };
+    captured = new Set();
+    setPointerCapture(id) { this.captured.add(id); }
+    hasPointerCapture(id) { return this.captured.has(id); }
+    releasePointerCapture(id) { this.captured.delete(id); }
+    closest() { return null; }
+  }
+  const surface = new Surface();
+  const scene = Object.create(Scene3D.prototype);
+  let updates = 0, opened = 0;
+  Object.assign(scene, { container: surface, _maxRadius: 8000,
+    _best: { theta: -Math.PI / 2, phi: 0.9, r: 4000, target: { x: 0, y: 0 } },
+    _computeBestView() {}, _clampTarget: (x, y) => ({ x, y }),
+    _updateCamera() { updates++; }, setHover() {}, raycast: () => "topic" });
+  scene._setupControls();
+  scene.onPointClick(() => opened++);
+  const pointer = (type, id, x, y) => {
+    const event = new Event(type, { cancelable: true });
+    Object.assign(event, { pointerId: id, pointerType: "touch", clientX: x, clientY: y,
+      button: 0, buttons: type === "pointerup" ? 0 : 1 });
+    surface.dispatchEvent(event);
+  };
+  assert.equal(surface.style.touchAction, "none");
+  pointer("pointerdown", 1, 100, 100);
+  pointer("pointermove", 1, 130, 100);
+  assert.ok(scene._state.target.x < 0);
+  assert.equal(scene._state.r, 4000);
+  pointer("pointerdown", 2, 230, 100);
+  scene._needsVisRefresh = false;
+  pointer("pointermove", 2, 330, 100);
+  assert.equal(scene._state.r, 2000, "Spreading fingers must bring the camera closer");
+  assert.equal(scene._needsVisRefresh, true, "Pinch must refresh progressive trees and title stages");
+  pointer("pointerup", 2, 330, 100);
+  const target = { ...scene._state.target };
+  pointer("pointermove", 1, 140, 100);
+  assert.ok(Math.abs(scene._state.target.x - target.x) < 20, "Remaining finger continues without jumping");
+  pointer("pointerup", 1, 140, 100);
+  assert.equal(opened, 0);
+  pointer("pointerdown", 3, 100, 100);
+  pointer("pointerup", 3, 100, 100);
+  assert.equal(opened, 1, "A fresh tap still opens the point");
+  const count = updates;
+  scene.dispose();
+  pointer("pointerdown", 4, 100, 100);
+  pointer("pointermove", 4, 150, 100);
+  assert.equal(updates, count, "Unmount removes gesture listeners");
+  assert.equal(surface.style.touchAction, "");
+});

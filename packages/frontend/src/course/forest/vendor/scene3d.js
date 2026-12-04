@@ -10,6 +10,7 @@ import { buildForestTreeTypes } from "./forestTreeTypes.js";
 import { arrangeOverviewGroves, selectUncrowdedLabels } from "./forestOverview.js";
 import { forestTreeScale } from "./forestTreeScale.js";
 import { updateForestTitleHierarchy } from "./forestTitleHierarchy.js";
+import { bindForestGestures } from "./forestGestures.js";
 
 const CANVAS_W = 4000, CANVAS_H = 3000;
 // 日间色调（我的世界式明亮白天）
@@ -541,60 +542,43 @@ export class Scene3D {
         // 俯仰角范围：收紧到自然区间——下限不再接近正俯视(0.35→0.62)，上限仍可抬头仰望天空(略收 1.50→1.44)
         this._PHI = { min: 0.62, max: 1.44 };
         const el = this.container;
-        // 用 Pointer Events + setPointerCapture：右键拖动也能可靠地持续收到 move 事件
-        // （比 mousedown/window-mousemove 更稳，避免真实浏览器里右键拖动丢 move）。
         this._listeners = [];
         const on = (target, type, fn, opts) => { target.addEventListener(type, fn, opts); this._listeners.push([target, type, fn, opts]); };
 
-        const onPointerDown = e => {
-            if (e.target.closest && e.target.closest(".facet-panel,input,button,select,a")) return;
-            this._state.isDragging = true;
-            this._state.pointerId = e.pointerId;
-            this._state.ds = { x: e.clientX, y: e.clientY };
-            this._state._dtx = this._state.target.x;
-            this._state._dty = this._state.target.y;
-            this._state._dth = this._state.theta;
-            this._state._dph = this._state.phi;
-            // 右键 / Ctrl / Meta = 旋转视角；左键 = 平移
-            this._state._rot = (e.button === 2 || e.ctrlKey || e.metaKey);
-            try { el.setPointerCapture(e.pointerId); } catch { /* 非指针环境忽略 */ }
+        const pan = (dx, dy) => {
+            const s = this._state.r / 1500;
+            const sin = Math.sin(this._state.theta), cos = Math.cos(this._state.theta);
+            const c = this._clampTarget(this._state.target.x + dx * s * sin - dy * s * cos,
+                this._state.target.y - dx * s * cos - dy * s * sin);
+            this._state.target.x = c.x;
+            this._state.target.y = c.y;
         };
-        const onPointerMove = e => {
-            if (!this._state.isDragging || e.pointerId !== this._state.pointerId) return;
-            const dx = e.clientX - this._state.ds.x, dy = e.clientY - this._state.ds.y;
-            if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-            if (this._state._rot) {
-                // dx 调方位角：左右拖动绕森林自由旋转水平朝向（像地图罗盘，朝北→朝西→朝南，不夹紧）
-                this._state.theta = this._state._dth - dx * 0.004;
-                // dy 调俯仰角：上滑(dy<0)拉低视角(更贴地平线,phi↑)，下滑(dy>0)拉高视角(更俯视,phi↓)
-                this._state.phi = Math.max(this._PHI.min, Math.min(this._PHI.max, this._state._dph - dy * 0.0035));
-            } else {
-                // 左键平移：把屏幕拖拽量按当前朝向 theta 投影到地面，使平移方向跟手（转向后也一致）
-                const s = this._state.r / 1500;
-                const th = this._state.theta;
-                const sin = Math.sin(th), cos = Math.cos(th);
-                const rx = -sin, ry = cos;   // 屏幕右方向在地面的投影
-                const fx = -cos, fy = -sin;  // 屏幕前(上滑)方向在地面的投影
-                const nx = this._state._dtx - dx * s * rx + dy * s * fx;
-                const ny = this._state._dty - dx * s * ry + dy * s * fy;
-                const c = this._clampTarget(nx, ny);
-                this._state.target.x = c.x;
-                this._state.target.y = c.y;
-            }
-            this._updateCamera();
-        };
-        const onPointerUp = e => {
-            if (e.pointerId === this._state.pointerId) {
-                this._state.isDragging = false;
-                this._state.pointerId = null;
-                try { el.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
-            }
-        };
-
-        on(el, "pointerdown", onPointerDown);
-        on(el, "pointermove", onPointerMove);
-        on(el, "pointerup", onPointerUp);
-        on(el, "pointercancel", onPointerUp);
+        const clearHover = () => { this.setHover(null); el.style.cursor = "grab"; };
+        this._gestureCleanup = bindForestGestures(el, {
+            onStart: clearHover,
+            onPan: (dx, dy) => { pan(dx, dy); this._updateCamera(); },
+            onRotate: (dx, dy) => {
+                this._state.theta -= dx * 0.004;
+                this._state.phi = Math.max(this._PHI.min, Math.min(this._PHI.max, this._state.phi - dy * 0.0035));
+                this._updateCamera();
+            },
+            onPinch: (scale, dx, dy) => {
+                this._state.r = Math.max(250, Math.min(this._maxRadius, this._state.r / scale));
+                pan(dx, dy);
+                this._needsVisRefresh = true;
+                this._updateCamera();
+            },
+            onHover: event => {
+                const pointId = this.raycast(event.clientX, event.clientY);
+                this.setHover(pointId);
+                el.style.cursor = pointId ? "pointer" : "grab";
+            },
+            onLeave: clearHover,
+            onTap: event => {
+                const pointId = this.raycast(event.clientX, event.clientY);
+                if (pointId) this._onPointClick?.(pointId);
+            },
+        });
         on(el, "contextmenu", e => e.preventDefault());
         on(el, "wheel", e => {
             e.preventDefault();
@@ -609,9 +593,12 @@ export class Scene3D {
 
     // 解绑所有事件监听（供 React 卸载时调用，避免 StrictMode 双挂载残留重复监听）
     dispose() {
+        this._gestureCleanup?.();
+        this._gestureCleanup = null;
         if (this._listeners) for (const [t, type, fn, opts] of this._listeners) t.removeEventListener(type, fn, opts);
         this._listeners = [];
         this._onCameraChange = null;
+        this._onPointClick = null;
         this._clearPathLabels();
         if (this._labelLayer) this._labelLayer.remove();
         if (this.scene) this._disposeObject(this.scene);
@@ -672,6 +659,10 @@ export class Scene3D {
     onCameraChange(fn) {
         this._onCameraChange = typeof fn === "function" ? fn : null;
         if (this._onCameraChange) this._onCameraChange({ phi: this._state.phi, height: this.getCameraHeight(), ...this.getZoomInfo() });
+    }
+
+    onPointClick(fn) {
+        this._onPointClick = typeof fn === "function" ? fn : null;
     }
 
     _updateCamera() {

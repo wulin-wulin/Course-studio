@@ -5,6 +5,7 @@ import type { GenerationPointState } from "./types";
 import { getForestPalette, getFoliageColor } from "@/course/forest/vendor/forestAppearance.js";
 import { buildForestTreeTypes } from "@/course/forest/vendor/forestTreeTypes.js";
 import { updateForestTitleHierarchy } from "@/course/forest/vendor/forestTitleHierarchy.js";
+import { bindForestGestures } from "@/course/forest/vendor/forestGestures.js";
 import { getForestTitleStages } from "@/course/forest/forestTitles";
 import "./generationForestCanvas.css";
 // The course forest keeps the low-poly tree factory as an isolated JavaScript module.
@@ -473,35 +474,32 @@ class GenerationForestScene {
   private setupControls() {
     const canvas = this.renderer.domElement;
     canvas.tabIndex = 0;
-    canvas.setAttribute("aria-label", "知识森林；拖动平移，右键拖动旋转，滚轮缩放，方向键移动，Home复位");
-    let drag: { id: number; x: number; y: number; theta: number; phi: number; target: THREE.Vector3; rotate: boolean; moved: boolean } | null = null;
-    const down = (event: PointerEvent) => {
-      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, theta: this.view.theta,
-        phi: this.view.phi, target: this.view.target.clone(), rotate: event.button === 2 || event.ctrlKey || event.metaKey, moved: false };
-      canvas.setPointerCapture(event.pointerId);
+    canvas.setAttribute("aria-label", "知识森林；单指拖动平移，双指缩放，右键拖动旋转，滚轮缩放，方向键移动，Home复位");
+    const panView = (dx: number, dy: number) => {
+      this.userMovedView = true;
+      const scale = this.view.radius / Math.max(250, this.container.clientHeight);
+      this.view.target.x -= (dx * Math.sin(this.view.theta) + dy * Math.cos(this.view.theta)) * scale;
+      this.view.target.z += (dx * Math.cos(this.view.theta) - dy * Math.sin(this.view.theta)) * scale;
     };
-    const move = (event: PointerEvent) => {
-      if (!drag || event.pointerId !== drag.id) { this.hoveredId = this.pickPoint(event.clientX, event.clientY); return; }
-      const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
-      if (Math.hypot(dx, dy) < 4 && !drag.moved) return;
-      drag.moved = true; this.userMovedView = true;
-      if (drag.rotate) {
-        this.view.theta = drag.theta - dx * 0.005;
-        this.view.phi = THREE.MathUtils.clamp(drag.phi - dy * 0.004, 0.38, 1.25);
-      } else {
-        const scale = this.view.radius / Math.max(250, this.container.clientHeight);
-        this.view.target.x = drag.target.x - (dx * Math.sin(drag.theta) + dy * Math.cos(drag.theta)) * scale;
-        this.view.target.z = drag.target.z + (dx * Math.cos(drag.theta) - dy * Math.sin(drag.theta)) * scale;
-      }
-      this.updateCamera();
-    };
-    const up = (event: PointerEvent) => {
-      if (!drag || event.pointerId !== drag.id) return;
-      if (!drag.moved && !drag.rotate) this.selectedId = this.pickPoint(event.clientX, event.clientY);
-      drag = null;
-      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
-    };
-    const leave = () => { this.hoveredId = null; };
+    this.controlsCleanup.push(bindForestGestures(canvas, {
+      onStart: () => { this.hoveredId = null; },
+      onPan: (dx, dy) => { panView(dx, dy); this.updateCamera(); },
+      onRotate: (dx, dy) => {
+        this.userMovedView = true;
+        this.view.theta -= dx * 0.005;
+        this.view.phi = THREE.MathUtils.clamp(this.view.phi - dy * 0.004, 0.38, 1.25);
+        this.updateCamera();
+      },
+      onPinch: (scale, dx, dy) => {
+        if (!Number.isFinite(scale) || scale <= 0) return;
+        this.view.radius = THREE.MathUtils.clamp(this.view.radius / scale, 18, this.overviewRadius * 2.4);
+        panView(dx, dy);
+        this.updateCamera();
+      },
+      onTap: event => { this.selectedId = this.pickPoint(event.clientX, event.clientY); },
+      onHover: event => { this.hoveredId = this.pickPoint(event.clientX, event.clientY); },
+      onLeave: () => { this.hoveredId = null; },
+    }));
     const context = (event: Event) => event.preventDefault();
     const wheel = (event: WheelEvent) => {
       event.preventDefault(); this.userMovedView = true;
@@ -521,14 +519,10 @@ class GenerationForestScene {
       if (["+", "=", "-"].includes(event.key)) this.view.radius = THREE.MathUtils.clamp(this.view.radius * (event.key === "-" ? 1.15 : 1 / 1.15), 18, this.overviewRadius * 2.4);
       this.updateCamera();
     };
-    canvas.addEventListener("pointerdown", down); canvas.addEventListener("pointermove", move);
-    canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up);
-    canvas.addEventListener("pointerleave", leave); canvas.addEventListener("contextmenu", context);
+    canvas.addEventListener("contextmenu", context);
     canvas.addEventListener("wheel", wheel, { passive: false }); canvas.addEventListener("keydown", key);
     this.controlsCleanup.push(() => {
-      canvas.removeEventListener("pointerdown", down); canvas.removeEventListener("pointermove", move);
-      canvas.removeEventListener("pointerup", up); canvas.removeEventListener("pointercancel", up);
-      canvas.removeEventListener("pointerleave", leave); canvas.removeEventListener("contextmenu", context);
+      canvas.removeEventListener("contextmenu", context);
       canvas.removeEventListener("wheel", wheel); canvas.removeEventListener("keydown", key);
     });
   }
