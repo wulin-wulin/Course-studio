@@ -1,0 +1,467 @@
+{
+  "id": "lab-flappy-bird-dqn",
+  "title": "实验：DQN 实现 Flappy Bird",
+  "shortSummary": "使用深度 Q 学习训练 Flappy Bird 智能体，完成状态构造、奖励设计与训练评估。",
+  "keyTerms": [
+    "实验",
+    "Flappy Bird",
+    "DQN",
+    "奖励设计",
+    "经验回放"
+  ],
+  "animationType": "dqnTraining",
+  "animationSuggestion": "逐步展示一回合交互与一次小批量更新：高亮当前状态与所选动作、样本进入回放、TD 目标与损失下降、以及与目标网络同步的延迟，允许重播同一轨迹或重新生成训练样本。",
+  "difficulty": "进阶",
+  "importance": 0.8,
+  "prerequisites": [
+    "rl-q-learning",
+    "rl-deep-q-network"
+  ],
+  "origin": "llm-extension",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "experiment-procedure-diagnosis",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "以教材给出的免模型学习、采样评估与 TD/Q-学习为事实基础，把模型补充的 DQN、Flappy Bird 环境、状态与奖励设计作为延伸实验，并用一段可在 CPU 上跑通的最小代码验证流程，按可复现的实验步骤重排讲解。",
+      "estimatedMinutes": 45,
+      "outcomes": [
+        {
+          "id": "explain-dqn-pipeline",
+          "text": "说明把 Flappy Bird 建模为免模型强化学习任务并用 DQN 训练的关键环节。"
+        },
+        {
+          "id": "design-state-reward",
+          "text": "为 Flappy Bird 设计可用的状态表示与奖励函数，并说明设计依据。"
+        },
+        {
+          "id": "evaluate-training",
+          "text": "描述训练与评估协议，并根据症状定位常见的训练失败原因。"
+        }
+      ],
+      "misconceptions": [
+        "认为 DQN 可以直接在原始像素上训练而无需关心状态特征和奖励尺度。",
+        "认为经验回放只是加速训练的技巧，与训练稳定性无关。",
+        "认为训练回报没有上升就一定说明算法实现错误，忽略状态与奖励设计的影响。",
+        "把因步数上限产生的时限截断当作碰撞终止，导致在截断处错误地切断自举。"
+      ],
+      "modules": [
+        {
+          "id": "lab-context",
+          "title": "实验情境与免模型前提",
+          "role": "orient",
+          "description": "明确 Flappy Bird 实验为什么是免模型学习任务，以及它依赖教材哪类结论。",
+          "outcomeRefs": [
+            "explain-dqn-pipeline"
+          ],
+          "order": 0
+        },
+        {
+          "id": "monte-carlo-and-exploration",
+          "title": "采样评估与探索",
+          "role": "concept",
+          "description": "从教材的蒙特卡罗强化学习中提取采样评估与 ε-贪心探索，并接到游戏交互上。",
+          "outcomeRefs": [
+            "explain-dqn-pipeline"
+          ],
+          "order": 1
+        },
+        {
+          "id": "td-and-dqn",
+          "title": "从时序差分到 DQN",
+          "role": "mechanism",
+          "description": "由教材的 TD 与 Q-学习更新推出 DQN 的网络近似、目标网络与经验回放。",
+          "outcomeRefs": [
+            "explain-dqn-pipeline",
+            "design-state-reward"
+          ],
+          "order": 2
+        },
+        {
+          "id": "design-space",
+          "title": "状态与奖励设计",
+          "role": "worked-example",
+          "description": "给出可操作的状态特征与奖励函数设计，并解释每条设计的取舍。",
+          "outcomeRefs": [
+            "design-state-reward"
+          ],
+          "order": 3
+        },
+        {
+          "id": "training-and-evaluation",
+          "title": "训练循环、评估与故障诊断",
+          "role": "procedure",
+          "description": "把训练拆成可执行步骤，并依据症状链排查常见失败原因。",
+          "outcomeRefs": [
+            "evaluate-training",
+            "design-state-reward"
+          ],
+          "order": 4
+        },
+        {
+          "id": "wrap-up",
+          "title": "总结与迁移",
+          "role": "summary",
+          "description": "串联教材理论到实验实现，并说明迁移到其他控制任务的要点。",
+          "outcomeRefs": [
+            "explain-dqn-pipeline",
+            "evaluate-training"
+          ],
+          "order": 5
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-dqn-pipeline",
+          "design-state-reward",
+          "evaluate-training"
+        ],
+        "method": "在 CPU 上跑通最小训练/评估循环，写出状态、奖励与评估协议，并给出一次训练曲线诊断。",
+        "successCriteria": [
+          "状态特征足以支撑马尔可夫决策，且不包含冗余或缺失的关键量。",
+          "奖励与通过管数或存活时长同向变化，并说明防止盘旋不前进的处理。",
+          "评估使用固定种子与贪心策略，报告平均回报及波动。",
+          "能运行最小循环，并正确区分碰撞终止（不 bootstrap）与时限截断（不当作碰撞）。",
+          "能把一条异常曲线归因到状态、奖励或超参数中的具体环节。"
+        ],
+        "summaryBlockId": "takeaway",
+        "nextPointId": "ml-project-lifecycle"
+      }
+    },
+    "blocks": [
+      {
+        "id": "textbook-model-free",
+        "moduleId": "lab-context",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "教材依据：免模型学习",
+        "markdown": "当环境的转移概率与奖赏函数难以得知，甚至不清楚环境中一共有多少状态时，依赖环境建模的学习算法就难以施行。教材把不依赖环境建模的方法称为**免模型学习**（model-free learning），并指出它比有模型学习困难得多：智能体只能从与环境的实际交互中获得状态转移和奖赏信息，而不能靠全概率展开直接计算。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000234"
+              ],
+              "headingPath": [
+                "特征选择与稀疏学习",
+                "免模型学习"
+              ],
+              "lineStart": 9962,
+              "lineEnd": 9969,
+              "assetRefs": [],
+              "excerptSha256": "2aa4a046b89d1bfb604b2a1d1a25fbf2fc938e388194634a06fae15aaed04733"
+            }
+          ]
+        }
+      },
+      {
+        "id": "bird-as-model-free-task",
+        "moduleId": "lab-context",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "模型补充：把 Flappy Bird 看作免模型任务",
+        "markdown": "Flappy Bird 恰好符合免模型的前提。规则引擎内部如何决定下一个画面、管子何时出现，玩家无从直接读取；智能体每按一次“拍翅”或“不拍”，只能看到新的画面并拿到一个分数变化。因此实验把它建模为马尔可夫决策过程：（近似）状态 $s$ 是当前的画面特征，动作 $a$ 是拍翅与不拍，奖赏 $r$ 由存活或碰撞决定。DQN 属于免模型的深度强化学习方法——它不学习环境转移模型，而是边交互边估计动作价值。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-model-free"
+          ]
+        }
+      },
+      {
+        "id": "textbook-monte-carlo",
+        "moduleId": "monte-carlo-and-exploration",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材依据：蒙特卡罗评估与 ε-贪心探索",
+        "markdown": "模型未知时无法做全概率展开，策略评估只能通过在环境中执行动作、观察转移和奖赏来替代。受 $K$ 摇臂赌博机启发，蒙特卡罗强化学习多次采样轨迹，再对每条轨迹上的累积奖赏求平均，用采样均值近似期望值函数。为了让采样产生多条不同的轨迹，需要在策略中加入探索，例如 **ε-贪心法**：以概率 $\\epsilon$ 从所有动作中均匀随机选取，以概率 $1-\\epsilon$ 选取当前最优动作。教材还区分了评估与改进同一策略的**同策略**（on-policy）方法和借助重要性采样用行为策略轨迹评估目标策略的**异策略**（off-policy）方法。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000235"
+              ],
+              "headingPath": [
+                "特征选择与稀疏学习",
+                "蒙特卡罗强化学习"
+              ],
+              "lineStart": 9970,
+              "lineEnd": 10105,
+              "assetRefs": [],
+              "excerptSha256": "e5835128f38df556932bc300badfa3653f50615e30eff5c21985011ce2ec2165"
+            }
+          ]
+        }
+      },
+      {
+        "id": "sampling-and-exploration-in-bird",
+        "moduleId": "monte-carlo-and-exploration",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "模型补充：交互采样与探索在游戏中的落地",
+        "markdown": "在 Flappy Bird 里，智能体与环境的每一步交互天然产生一条轨迹片段。但刚初始化时策略几乎必撞管，如果只执行当前最优动作，采到的轨迹会高度相似，价值估计就只覆盖少数状态。解决思路与教材一致：用 ε-贪心在训练早期保留较高探索率，让智能体试到不同的飞行高度和管口时机。需要注意，纯蒙特卡罗必须等整条轨迹结束后才批量更新，reward 方差大、对长回合任务效率低，这正引出下一步的时序差分。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-monte-carlo"
+          ]
+        }
+      },
+      {
+        "id": "textbook-td-and-q-learning",
+        "moduleId": "td-and-dqn",
+        "depth": "core",
+        "kind": "formula",
+        "title": "教材依据：时序差分与 Q-学习更新",
+        "markdown": "时序差分（TD）学习把蒙特卡罗的批处理式求平均改成增量式更新，每执行一步就更新一次值估计。对状态-动作对 $(x,a)$，按折扣累积奖赏有\n\n$$Q_{t+1}(x,a) = Q_t(x,a) + \\alpha\\bigl(R_{x\\to x'}^{a} + \\gamma Q_t(x',a') - Q_t(x,a)\\bigr)$$\n\n其中 $x'$ 是执行动作 $a$ 后转移到的状态，$a'$ 是策略在 $x'$ 上选择的动作，方括号内是由即时奖赏与折扣自举估计减去当前估计得到的 TD 误差；步长 $\\alpha$ 越大，最近一次 TD 目标（新采样）对当前 Q 估计的修正权重越大；而远期奖励相对即时奖励的权重由折扣因子 $\\gamma$ 控制。把评估用的 ε-贪心策略与执行用的原始策略分开，得到异策略的 Q-学习：它按 $\\max_{a''} Q(x,a'')$ 更新，是后续 DQN 的直接理论出发点。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000236"
+              ],
+              "headingPath": [
+                "特征选择与稀疏学习",
+                "时序差分学习"
+              ],
+              "lineStart": 10106,
+              "lineEnd": 10179,
+              "assetRefs": [],
+              "excerptSha256": "e0ce08526b768090cf5a8cad7b849c700daa2e38709ab3b73ca408c42b1f1437"
+            }
+          ]
+        }
+      },
+      {
+        "id": "dqn-core-idea",
+        "moduleId": "td-and-dqn",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "模型补充：DQN 如何替换表格 Q 值",
+        "markdown": "Flappy Bird 的状态由鸟的位置、速度、管口距离等连续量组成，组合近乎无穷，表格型 $Q(x,a)$ 无法逐一存储。DQN 用参数为 $\\theta$ 的深度网络 $Q(s,a;\\theta)$ 近似动作价值，把教材中的表格更新换成回归：取 TD 目标 $y = r + \\gamma\\,\\max_{a'} Q(s',a';\\theta^-)$，最小化\n\n$$L(\\theta) = \\mathbb{E}\\bigl[(y - Q(s,a;\\theta))^2\\bigr]$$\n\n两项关键工程是**经验回放**（把 $(s,a,r,s')$ 存入缓冲区并随机抽取小批量，打破相邻样本的相关性、提高数据利用率）和**目标网络**（$\\theta^-$ 定期从 $\\theta$ 同步并保持冻结，使自举目标在若干步内稳定，减少振荡）。DQN 仍沿用教材 Q-学习的异策略逻辑：行为策略用 ε-贪心采样，学习目标对下一状态取最大值。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-td-and-q-learning"
+          ]
+        }
+      },
+      {
+        "id": "state-representation",
+        "moduleId": "design-space",
+        "depth": "core",
+        "kind": "application",
+        "title": "模型补充：状态表示设计",
+        "markdown": "状态设计直接决定任务是否可学。直接用原始画面像素需要卷积网络和大量算力；教学实验通常把画面压缩成少量有物理意义的特征：鸟的纵向位置、鸟的垂直速度、到下一根管子的水平距离、管口上下沿相对鸟的高度差，以及当前是否存活。这些特征要满足**马尔可夫性**——同一状态应当足以决定下一步最优动作；若漏掉速度，状态会被混淆，学到的策略就会来回摇摆。所有特征还应缩放到相近的数值范围（例如归一化到 $[0,1]$），避免网络在不同量纲上使用同一个学习率时训练不稳定。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "dqn-core-idea"
+          ]
+        }
+      },
+      {
+        "id": "reward-design",
+        "moduleId": "design-space",
+        "depth": "core",
+        "kind": "application",
+        "title": "模型补充：奖励函数设计",
+        "markdown": "奖励决定智能体学什么。一个常用起点是每存活一帧给 $+1$、撞管或落地给负奖励并终止回合，用来鼓励“活得久”。但若不设任何前进激励，智能体会倾向于在安全区无限盘旋而不穿过管子，因此通常配合“通过一对管子给额外奖励”或“限制每回合最大帧数”。奖励应尽量稠密、与目标一致，避免只给终局奖励导致早期几乎没有学习信号；负奖励也不宜过大，否则 Q 值会剧烈波动。调参前先确认回报曲线与“通过管数”同向变化，再去调学习率、折扣因子等超参数。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "state-representation",
+            "dqn-core-idea"
+          ]
+        }
+      },
+      {
+        "id": "training-loop",
+        "moduleId": "training-and-evaluation",
+        "depth": "core",
+        "kind": "procedure",
+        "title": "模型补充：可复现的训练循环",
+        "markdown": "一次完整训练可以拆成五步：\n\n1. **初始化**：随机初始化 Q 网络，令目标网络参数 $\\theta^- \\leftarrow \\theta$，清空回放缓冲区，设定 ε 从 $1.0$ 逐步衰减。\n2. **交互采样**：每步以 ε 概率随机拍翅、否则取 $\\arg\\max_a Q(s,a;\\theta)$，得到 $(s,a,r,s')$ 整条存入缓冲区；遇到碰撞或达到帧数上限则重置环境。\n3. **批量更新**：缓冲区达到最小容量后，随机抽小批量，按目标 $r + \\gamma\\max_{a'} Q(s',a';\\theta^-)$ 计算损失并梯度下降更新 $\\theta$。\n4. **目标同步**：每隔 $C$ 步把 $\\theta$ 复制给 $\\theta^-$。\n5. **记录指标**：保存每回合回报、通过管数、平均损失与当前 ε。\n\n两个关键分支是“何时开始更新”（缓冲区积累到最小容量后再训练，避免早期样本不足）和“何时停止探索”（ε 不宜过早衰减到 0，否则容易卡在局部策略）。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "reward-design",
+            "state-representation",
+            "dqn-core-idea"
+          ]
+        }
+      },
+      {
+        "id": "executable-dqn-core",
+        "moduleId": "training-and-evaluation",
+        "depth": "core",
+        "kind": "code",
+        "title": "模型补充：可运行的最小 DQN 实训闭环",
+        "markdown": "下面给出一段自包含、可直接在 CPU 上跑通的最小实现，用来验证“环境交互 → 回放采样 → TD 目标 → 网络更新 → 目标同步”的闭环。它使用简化的一维飞行环境（状态为鸟的高度、垂直速度、到下一管道的距离与缺口高度），并用 `terminated` 区分碰撞终止与仅因步数上限的 `truncated`：只有碰撞把 `done=1` 写入回放，时限截断仍按 `r + γ(1-0)max Q` 自举，不把截断当成碰撞。默认 20 回合、每回合最多 100 步，便于快速验证，**不能据此宣称智能体已经学会游戏**；真实像素输入、管道生成与长回合训练属于后续实验任务。\n\n```python\nimport random\nfrom collections import deque\nimport numpy as np\nimport torch\nimport torch.nn as nn\n\n\nclass MiniFlappy:\n    '''教学简化版 Flappy Bird 风格环境，不是完整游戏发行版。'''\n\n    gravity = 0.5\n    flap_velocity = -6.0\n    max_velocity = 10.0\n    pipe_gap = 40.0\n    pipe_speed = 3.0\n    world_height = 240.0\n    state_dim = 4\n    n_actions = 2\n\n    def reset(self, seed=None):\n        if seed is not None:\n            random.seed(seed)\n        self.y = self.world_height / 2\n        self.vy = 0.0\n        self.dist = 120.0\n        self.gap_y = random.uniform(60.0, self.world_height - 60.0)\n        self.steps = 0\n        return self._obs()\n\n    def _obs(self):\n        return np.array([\n            self.y / self.world_height,\n            self.vy / self.max_velocity,\n            self.dist / 200.0,\n            (self.gap_y - self.y) / self.world_height,\n        ], dtype=np.float32)\n\n    def step(self, action):\n        if action == 1:\n            self.vy = self.flap_velocity\n        else:\n            self.vy = min(self.vy + self.gravity, self.max_velocity)\n        self.y += self.vy\n        self.dist -= self.pipe_speed\n        self.steps += 1\n\n        reward = 0.1\n        terminated = False\n        if self.y < 0 or self.y > self.world_height:\n            terminated, reward = True, -1.0\n        elif self.dist <= 0:\n            passed = abs(self.gap_y - self.y) < self.pipe_gap / 2\n            terminated = not passed\n            reward = 1.0 if passed else -1.0\n            if passed:\n                self.dist += 150.0\n                self.gap_y = random.uniform(60.0, self.world_height - 60.0)\n\n        truncated = (self.steps >= 100) and (not terminated)\n        return self._obs(), reward, terminated, truncated\n\n\nclass QNet(nn.Module):\n    def __init__(self, state_dim, n_actions):\n        super().__init__()\n        self.net = nn.Sequential(\n            nn.Linear(state_dim, 64),\n            nn.ReLU(),\n            nn.Linear(64, 64),\n            nn.ReLU(),\n            nn.Linear(64, n_actions),\n        )\n\n    def forward(self, x):\n        return self.net(x)\n\n\nclass ReplayBuffer:\n    def __init__(self, capacity=5000):\n        self.data = deque(maxlen=capacity)\n\n    def push(self, s, a, r, s2, terminated):\n        self.data.append((s, a, r, s2, terminated))\n\n    def sample(self, batch_size):\n        batch = random.sample(list(self.data), batch_size)\n        s, a, r, s2, done = zip(*batch)\n        return (\n            np.stack(s),\n            np.array(a, dtype=np.int64),\n            np.array(r, dtype=np.float32),\n            np.stack(s2),\n            np.array(done, dtype=np.float32),\n        )\n\n    def __len__(self):\n        return len(self.data)\n\n\ndef train(episodes=20, max_steps=100, gamma=0.99, lr=1e-3,\n          batch_size=32, target_sync=50, seed=0):\n    random.seed(seed)\n    np.random.seed(seed)\n    torch.manual_seed(seed)\n\n    env = MiniFlappy()\n    online = QNet(env.state_dim, env.n_actions)\n    target = QNet(env.state_dim, env.n_actions)\n    target.load_state_dict(online.state_dict())\n\n    buffer = ReplayBuffer()\n    optimizer = torch.optim.Adam(online.parameters(), lr=lr)\n    loss_fn = nn.SmoothL1Loss()\n    updates = 0\n    history = []\n\n    for ep in range(episodes):\n        s = env.reset(seed=seed + ep)\n        epsilon = max(0.05, 1.0 - ep / episodes)\n        total = 0.0\n\n        for _ in range(max_steps):\n            if random.random() < epsilon:\n                action = random.randrange(env.n_actions)\n            else:\n                with torch.no_grad():\n                    q_values = online(torch.from_numpy(s).unsqueeze(0))\n                action = int(q_values.argmax(dim=1).item())\n\n            s2, r, terminated, truncated = env.step(action)\n            buffer.push(s, action, r, s2, terminated)\n            s = s2\n            total += r\n\n            if len(buffer) >= batch_size:\n                bs, ba, br, bs2, bd = buffer.sample(batch_size)\n                bs_t = torch.from_numpy(bs)\n                ba_t = torch.from_numpy(ba).unsqueeze(1)\n                br_t = torch.from_numpy(br)\n                bs2_t = torch.from_numpy(bs2)\n                bd_t = torch.from_numpy(bd)\n\n                with torch.no_grad():\n                    next_q = target(bs2_t).max(dim=1).values\n                    target_value = br_t + gamma * (1.0 - bd_t) * next_q\n\n                current_q = online(bs_t).gather(1, ba_t).squeeze(1)\n                loss = loss_fn(current_q, target_value)\n                optimizer.zero_grad()\n                loss.backward()\n                optimizer.step()\n\n                updates += 1\n                if updates % target_sync == 0:\n                    target.load_state_dict(online.state_dict())\n\n            if terminated or truncated:\n                break\n\n        history.append(total)\n\n    return online, history\n\n\ndef evaluate(policy, episodes=5, max_steps=100):\n    env = MiniFlappy()\n    returns = []\n    for i in range(episodes):\n        s = env.reset(seed=1000 + i)\n        total = 0.0\n        for _ in range(max_steps):\n            with torch.no_grad():\n                action = int(policy(torch.from_numpy(s).unsqueeze(0)).argmax(dim=1).item())\n            s, r, terminated, truncated = env.step(action)\n            total += r\n            if terminated or truncated:\n                break\n        returns.append(total)\n    return float(np.mean(returns)), float(np.std(returns))\n\n\nif __name__ == '__main__':\n    policy, history = train(episodes=20, max_steps=100)\n    mean_return, std_return = evaluate(policy, episodes=5)\n    print('每回合回报:', [round(x, 2) for x in history])\n    print(f'贪心评估: 均值 {mean_return:.2f}, 标准差 {std_return:.2f}')\n    print('提示: 20 回合只验证流程，不能说明智能体已经学会这款游戏。')\n```\n\n运行这段代码只应看到流程跑通和回报数值，不代表收敛结论。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "training-loop",
+            "reward-design",
+            "state-representation",
+            "dqn-core-idea",
+            "bird-as-model-free-task"
+          ]
+        }
+      },
+      {
+        "id": "evaluation-and-diagnostics",
+        "moduleId": "training-and-evaluation",
+        "depth": "core",
+        "kind": "warning",
+        "title": "模型补充：评估协议与故障诊断",
+        "markdown": "评估要区分“训练曲线”和“真实表现”。常见症状与排查方向：\n\n- **回报长期不升、平均损失不降**：先检查状态是否缺关键信息、奖励尺度是否合理，再检查学习率与网络容量。\n- **训练回报高但固定种子测试差**：可能过拟合到特定管序，或 ε 仍偏高；应在贪心策略下用未参与训练的种子评估。\n- **回报剧烈震荡**：目标网络同步过频或批量过小，可增大缓冲区、降低学习率或延长同步间隔。\n- **智能体安全盘旋不前进**：奖励设计偏保守，需要加入前进或过管奖励。\n\n评估协议应固定随机种子与评估回合数，报告平均回报及其方差，而不是挑最好的一次结果。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "training-loop"
+          ]
+        }
+      },
+      {
+        "id": "takeaway",
+        "moduleId": "wrap-up",
+        "depth": "support",
+        "kind": "summary",
+        "title": "模型补充：把整条链路串起来",
+        "markdown": "把整条链路串起来：教材的 Q-学习给出异策略 TD 更新规则；DQN 用网络近似 Q 值、用目标网络稳定自举、用经验回放打破样本相关性；Flappy Bird 实验再把它们落到状态特征、奖励函数与训练评估协议上。迁移到其他连续状态的控制任务（如简单避障或像素游戏）时，这套骨架基本不变，真正需要重新设计的是状态表示与奖励，它们往往比换一个更强的网络更影响结果。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-td-and-q-learning",
+            "dqn-core-idea",
+            "training-loop",
+            "evaluation-and-diagnostics"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "reward-design-check",
+        "type": "formative-check",
+        "anchorBlockId": "reward-design",
+        "moduleId": "design-space",
+        "depth": "core",
+        "title": "奖励设计判断",
+        "outcomeRefs": [
+          "design-state-reward"
+        ],
+        "learningPurpose": "检查学习者能否依据 TD 目标与学习信号密度判断一个奖励设计是否可用。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "textbook-td-and-q-learning",
+            "dqn-core-idea",
+            "reward-design"
+          ]
+        },
+        "config": {
+          "attempts": 2,
+          "scenario": "只给终局奖励 +1、其余时刻奖励为 0，且每回合最多 200 帧。"
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "情境：训练初期的 Flappy Bird 只设终局奖励 $+1$、其余时刻奖励为 0，且每回合最多 200 帧。请判断这种设计的主要问题，并给出一种改进方案。参考要点：学习信号稀疏且延迟、早期几乎不产生有效梯度；可加入每帧存活小奖励与过管奖励，并限制回合长度。"
+        }
+      },
+      {
+        "id": "training-diagnosis-check",
+        "type": "formative-check",
+        "anchorBlockId": "evaluation-and-diagnostics",
+        "moduleId": "training-and-evaluation",
+        "depth": "core",
+        "title": "训练曲线诊断",
+        "outcomeRefs": [
+          "evaluate-training"
+        ],
+        "learningPurpose": "检查学习者能否把异常训练曲线归因到状态、奖励或超参数的具体环节。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "training-loop",
+            "evaluation-and-diagnostics"
+          ]
+        },
+        "config": {
+          "attempts": 2,
+          "scenario": "训练回报稳步上升，但固定种子贪心评估的通过管数一直很低。"
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "情境：训练回报稳步上升，但在固定种子下用贪心策略评估时通过管数一直很低。请列出至少两条排查方向。参考要点：训练时 ε 仍偏高导致训练回报与贪心表现不一致；策略过拟合到特定管序；状态缺少速度等信息导致泛化差。"
+        }
+      }
+    ]
+  },
+  "subtitle": "强化学习",
+  "clusterId": "cluster-reinforcement-learning",
+  "clusterIds": [
+    "cluster-reinforcement-learning"
+  ],
+  "role": "leaf",
+  "related": [],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-1d0bf30c98851dd466e39864",
+      "blockIds": [
+        "block-000234"
+      ],
+      "headingPath": [
+        "特征选择与稀疏学习",
+        "免模型学习"
+      ],
+      "lineStart": 9962,
+      "lineEnd": 9969,
+      "assetRefs": [],
+      "excerptSha256": "2aa4a046b89d1bfb604b2a1d1a25fbf2fc938e388194634a06fae15aaed04733"
+    },
+    {
+      "materialId": "doc-1d0bf30c98851dd466e39864",
+      "blockIds": [
+        "block-000235"
+      ],
+      "headingPath": [
+        "特征选择与稀疏学习",
+        "蒙特卡罗强化学习"
+      ],
+      "lineStart": 9970,
+      "lineEnd": 10105,
+      "assetRefs": [],
+      "excerptSha256": "e5835128f38df556932bc300badfa3653f50615e30eff5c21985011ce2ec2165"
+    },
+    {
+      "materialId": "doc-1d0bf30c98851dd466e39864",
+      "blockIds": [
+        "block-000236"
+      ],
+      "headingPath": [
+        "特征选择与稀疏学习",
+        "时序差分学习"
+      ],
+      "lineStart": 10106,
+      "lineEnd": 10179,
+      "assetRefs": [],
+      "excerptSha256": "e0ce08526b768090cf5a8cad7b849c700daa2e38709ab3b73ca408c42b1f1437"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    2184,
+    866
+  ],
+  "scale": 0.63
+}

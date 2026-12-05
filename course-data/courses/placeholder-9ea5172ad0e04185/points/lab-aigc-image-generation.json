@@ -1,0 +1,86 @@
+{
+  "id": "lab-aigc-image-generation",
+  "title": "实训：基于 AIGC 的图像生成与应用",
+  "shortSummary": "实训：使用AIGC图像生成工具完成插画与虚拟场景生成，并做参数调节与后期处理。",
+  "coreIdea": "AIGC 图像生成把文本提示当作条件，引导生成模型（通常基于扩散模型）从随机噪声出发逐步去噪，得到符合描述的图像。实训的关键不是一次生成碰运气，而是把“想法→结构化提示词→参数试调→筛选→后期”串成可复现、可对比的工作流：固定随机种子控制变量，逐项调整引导强度、采样步数、分辨率等参数，再用放大、局部重绘、扩图和校色弥补单次生成的短板。",
+  "principles": [
+    "文生图模型以文本提示为条件，从纯噪声开始按去噪日程逐步细化图像，提示词决定生成的语义与风格方向。",
+    "结构化提示词通常分层描述主体与动作、风格媒介、构图视角、光线氛围和画质修饰，负面提示用于排除不想要的元素。",
+    "参数分别控制不同侧面：采样步数影响细节与耗时，引导强度影响对提示的贴合度，随机种子控制随机性，分辨率与长宽比决定构图和成图尺寸。",
+    "固定随机种子是实验的前提，它让其余变量可控；但仅固定种子并不能跨模型版本、采样器或分辨率复现完全相同的图像。",
+    "后期处理（放大、局部重绘、外扩、抠图与校色）针对一次性生成在分辨率、局部瑕疵和构图上的不足进行修补，而不是重复重抽。"
+  ],
+  "keyTerms": [
+    "AIGC图像",
+    "提示词",
+    "参数调节",
+    "后期处理"
+  ],
+  "applications": [
+    "为文章、海报和社交媒体内容生成风格统一的插画与配图。",
+    "为游戏、影视或建筑设计生成概念设定图与虚拟场景草图。",
+    "为电商产品生成带背景氛围的场景图与营销素材。",
+    "在创意早期用批量生成做风格探索与 moodboard 取稿。"
+  ],
+  "aliases": [
+    "AIGC Image Generation",
+    "Text-to-Image",
+    "文生图",
+    "AI 绘画"
+  ],
+  "intuition": "把文生图模型想成一位“按文字作画”的画师：你先描述画面，它先给出一张模糊草稿再逐步细化上色；参数像画笔粗细和调色盘，后期处理就像最后的装裱与修补。",
+  "misconceptions": [
+    "提示词越长越好：把大量关键词无结构地堆在一起容易互相冲突、稀释重点，分层且具体的描述通常比冗长堆砌更有效。",
+    "固定了随机种子就一定能得到完全相同的图：种子只固定初始噪声，换模型版本、采样器、分辨率或步数后结果仍可能不同，可复现性依赖相同环境。",
+    "AIGC 可以一键出图、无需后期：一次性生成常在高分辨率细节、局部结构和构图上有瑕疵，放大、局部重绘和校色是常态步骤。",
+    "以为让对话模型直接调用 chat/completions 就能返回 PNG 图片：对话接口只输出文本，图像必须由专门的文生图模型或受支持的生图服务生成。"
+  ],
+  "qa": [
+    {
+      "q": "固定随机种子后，为什么还要记录采样器、步数和引导强度等参数？",
+      "a": "种子只决定初始噪声这一路随机性。采样器、步数、引导强度、分辨率和模型版本都会改变去噪轨迹，因此只有把这些变量也固定，实验才可复现。"
+    },
+    {
+      "q": "引导强度（CFG）调得越高是否总是越好？",
+      "a": "适度提高能增强画面与提示的贴合，但过高常带来色彩过饱和、细节失真或构图僵硬。需要在“贴合提示”和“画面自然”之间取舍，通常从中间值开始小步试调。"
+    },
+    {
+      "q": "实训中要比较两组提示词的效果，应怎样设计对照？",
+      "a": "固定种子、参数、分辨率和采样器，只改变提示词这一项，逐张对照差异；避免多个变量同时变化，否则无法判断差异来自哪里。"
+    },
+    {
+      "q": "如何用 Diffusers 写出一个可跑通的文生图脚本？",
+      "a": "下面给出一个最小可执行的 Diffusers + PyTorch 文生图脚本，用来在本地或云端跑通完整流程。运行前需安装依赖 `diffusers`、`transformers`、`accelerate`、`torch`，并把模型权重下载到本地或缓存；默认使用公开的 Stable Diffusion checkpoint，需要下载较大的权重文件，并遵守该 checkpoint 的许可与硬件要求。脚本通过环境变量 `AIGC_MODEL_ID` 指定模型，未设置时回退到默认 checkpoint；流程测试时可以把 `AIGC_MODEL_ID` 换成更小的测试 checkpoint，仅用于验证代码能否跑通，不代表真实生成质量。示例仅展示写法，不代表本次课程生成中已经下载并运行了完整大模型。\n\n```python\nimport os\nimport torch\nfrom diffusers import DiffusionPipeline\n\n# 依赖：pip install diffusers transformers accelerate torch\n# 默认使用公开 Stable Diffusion checkpoint，需自行下载权重并遵守许可与硬件要求\nmodel_id = os.environ.get('AIGC_MODEL_ID', 'stable-diffusion-v1-5/stable-diffusion-v1-5')\n\n# CPU 默认 float32；有 CUDA 时用 float16 降低显存占用\ndtype = torch.float16 if torch.cuda.is_available() else torch.float32\ndevice = 'cuda' if torch.cuda.is_available() else 'cpu'\n\npipe = DiffusionPipeline.from_pretrained(model_id, torch_dtype=dtype)\npipe = pipe.to(device)\n\n# 固定随机种子，便于复现同一条噪声轨迹\nseed = 1234\ngenerator = torch.Generator(device=device).manual_seed(seed)\n\nprompt = 'a cozy wooden cabin by a snowy lake at dusk, soft light, detailed illustration'\nnegative_prompt = 'blurry, low quality, extra fingers, watermark, text'\nnum_inference_steps = 30\nguidance_scale = 7.5\n\nresult = pipe(\n    prompt=prompt,\n    negative_prompt=negative_prompt,\n    num_inference_steps=num_inference_steps,\n    guidance_scale=guidance_scale,\n    generator=generator,\n)\n\nimage = result.images[0]\noutput_path = 'aigc_output.png'\nimage.save(output_path)\nprint(f'saved to {output_path}')\n```\n\n说明：`torch_dtype` 在 CPU 上默认用 `float32`，有 CUDA 时可用 `float16` 降低显存；`Generator` 固定随机种子便于复现同一条轨迹；`num_inference_steps` 与 `guidance_scale` 分别控制去噪步数和贴合强度；结果通过 `image.save` 写入本地文件。硬件与模型不同无法保证同样的画质或速度，小测试模型只用于检查流程能否跑通，不代表图像质量。"
+    },
+    {
+      "q": "能否直接用 DeepSeek 的对话或视觉接口（chat/completions）生成图片并返回 PNG？",
+      "a": "不能。DeepSeek 这类大模型可以协助改写、扩写和结构化提示词，帮助把想法整理成更好的 prompt；但对话接口和视觉理解接口输出的是文本或对图像的分析，它们不等同于文生图生成接口，不会返回一张 PNG。真实的图像生成需要调用专门的文生图模型（如上面脚本里的 DiffusionPipeline）或在受支持的工具中集成生图服务，不要构造“chat/completions 返回 PNG 图片”这类并不存在的 API。"
+    }
+  ],
+  "animationType": "conditionalImageDiffusion",
+  "animationSuggestion": "按步展示从噪声到插画的去噪过程，允许切换引导强度与采样步数观察贴合度和细节的变化；固定种子可重播同一轨迹，重新生成则改变样本。",
+  "difficulty": "中等",
+  "importance": 0.75,
+  "prerequisites": [
+    "llm-prompt-engineering",
+    "gan-vae-diffusion"
+  ],
+  "origin": "llm-extension",
+  "sourceSpans": [],
+  "modelEnriched": true,
+  "subtitle": "第八章 生成式人工智能应用",
+  "clusterId": "generative-ai-applications",
+  "clusterIds": [
+    "generative-ai-applications"
+  ],
+  "role": "leaf",
+  "related": [
+    "lab-prompt-engineering"
+  ],
+  "kind": "concept",
+  "pos": [
+    2530,
+    995
+  ],
+  "scale": 0.68
+}

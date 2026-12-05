@@ -1,0 +1,688 @@
+{
+  "id": "point-1-4",
+  "title": "MapReduce 工作流程",
+  "shortSummary": "梳理 MapReduce 从输入分片、Map 计算、Shuffle 到 Reduce 输出的完整工作流程及各阶段职责。",
+  "keyTerms": [
+    "工作流程",
+    "Shuffle",
+    "输入分片",
+    "Reduce 输出"
+  ],
+  "animationType": "mapReduceShuffleFlow",
+  "animationSuggestion": "用一个固定 key 集合和 3 个 reduce 演示：逐步显示缓冲区填充、溢写线程锁定 80MB 并排序、combine 前后键值对数量变化、partition 分流到三个 reduce 的拉取与 merge，最后停在 part 输出；提供重播按钮回到同一初始输入。",
+  "difficulty": "中等",
+  "importance": 0.9,
+  "prerequisites": [
+    "point-1-2",
+    "point-1-3"
+  ],
+  "origin": "textbook",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "procedure-flow-with-failure-diagnosis",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "保留教材对 Map、Shuffle、Reduce 各阶段的事实与职责划分，按数据形态重排为可追踪的执行链路，补充检查表、数值算例和故障定位练习。",
+      "estimatedMinutes": 20,
+      "outcomes": [
+        {
+          "id": "describe-overview",
+          "text": "能说明 MapReduce 如何把大数据集拆分到多节点处理并合并中间结果，以及为什么要移动计算而不是移动数据。"
+        },
+        {
+          "id": "trace-stages",
+          "text": "能按执行顺序说明提交、输入格式与分片、记录读取、Map、Shuffle、Reduce 和输出各阶段的输入、输出与责任方。"
+        },
+        {
+          "id": "explain-shuffle",
+          "text": "能解释 map 端 partition、sort、spill、combine、merge 与 reduce 端 copy、merge 的数据流向及 partition 与 Combiner 的作用。"
+        },
+        {
+          "id": "diagnose-stage",
+          "text": "能根据输出文件数、复制阶段停滞或结果异常等现象判断问题出在哪个执行阶段。"
+        }
+      ],
+      "misconceptions": [
+        "认为 map 任务之间会交换中间数据；实际 map 之间不通信，唯一的跨节点通信发生在 shuffle 阶段。",
+        "认为 InputSplit 必须与 HDFS block 一一对应；实际可以是多对一，默认才是一对一。",
+        "认为 Combiner 可以随意替代 Reducer；它必须不改变最终计算结果。",
+        "认为溢写会阻塞 map 继续输出；溢写由单独线程完成，剩余缓冲区仍可写入。"
+      ],
+      "modules": [
+        {
+          "id": "m-overview",
+          "title": "全局视图与设计约束",
+          "role": "concept-introduction",
+          "description": "先建立大数据集拆分、并行处理、合并中间结果的全局图景，并说明移动计算与任务平等性。",
+          "outcomeRefs": [
+            "describe-overview"
+          ],
+          "order": 0
+        },
+        {
+          "id": "m-input-split",
+          "title": "提交、输入格式与分片",
+          "role": "procedure",
+          "description": "按阶段梳理 JobTracker 提交、InputFormat 预处理、InputSplit 与任务分派。",
+          "outcomeRefs": [
+            "trace-stages",
+            "diagnose-stage"
+          ],
+          "order": 1
+        },
+        {
+          "id": "m-map",
+          "title": "记录读取与 Map 计算",
+          "role": "procedure",
+          "description": "说明 RecordReader 如何把分片转换为键值对，以及 Mapper 实例的隔离性。",
+          "outcomeRefs": [
+            "trace-stages"
+          ],
+          "order": 2
+        },
+        {
+          "id": "m-shuffle-map",
+          "title": "map 端 Shuffle",
+          "role": "mechanism",
+          "description": "围绕 partition、缓冲区、溢写、合并与 Combiner 解释 map 输出的整理过程。",
+          "outcomeRefs": [
+            "explain-shuffle",
+            "diagnose-stage"
+          ],
+          "order": 3
+        },
+        {
+          "id": "m-shuffle-reduce",
+          "title": "reduce 端 Shuffle",
+          "role": "mechanism",
+          "description": "说明复制、merge 三种形式与最终输入文件的形成。",
+          "outcomeRefs": [
+            "explain-shuffle"
+          ],
+          "order": 4
+        },
+        {
+          "id": "m-reduce-output",
+          "title": "Reduce 输出与阶段自检",
+          "role": "check-and-transfer",
+          "description": "解释 Reducer 与 OutputFormat 的职责，并用现象清单检查各阶段是否正常。",
+          "outcomeRefs": [
+            "trace-stages",
+            "diagnose-stage"
+          ],
+          "order": 5
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "describe-overview",
+          "trace-stages",
+          "explain-shuffle",
+          "diagnose-stage"
+        ],
+        "method": "完成阶段检查表与故障定位练习，并口述一条从输入文件到 part 文件的完整数据路径。",
+        "successCriteria": [
+          "阶段顺序与各阶段输入输出正确",
+          "能区分 partition、sort、spill、combine、merge 的职责",
+          "能把给定现象定位到具体阶段并说明依据"
+        ],
+        "exerciseBlockId": "model-error-diagnose",
+        "summaryBlockId": "model-summary",
+        "nextPointId": "point-1-5"
+      }
+    },
+    "blocks": [
+      {
+        "id": "tb-overview",
+        "moduleId": "m-overview",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "教材中的整体过程",
+        "markdown": "用 MapReduce 处理大数据集的过程可以概括为三步：先把大数据集分解为成百上千个小数据集；每个（或若干个）数据集分别由集群中的一个节点（一般就是一台普通计算机）处理并生成中间结果；最后这些中间结果又由大量节点合并，形成最终结果。\n\nMapReduce 的输入一般来自 HDFS 中的文件，这些文件分布存储在集群内的节点上。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000005"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "MapReduce 工作流程"
+              ],
+              "lineStart": 63,
+              "lineEnd": 206,
+              "assetRefs": [],
+              "excerptSha256": "96e8aaeb33a6c988cc81220e170c629872b330631f81682acafed04ac04fc2bb"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-overview-analogy",
+        "moduleId": "m-overview",
+        "depth": "support",
+        "kind": "example",
+        "title": "模型补充：把流程看成一条分拣生产线",
+        "markdown": "可以把整个流程想成一条分工明确的生产线：分片是投料口，Map 是各工位的初加工，Shuffle 是按订单号把半成品重新分拣到对应装配线，Reduce 是汇总装配，OutputFormat 是质检后入库。\n\n关键不在“并行”两个字，而在于分拣规则必须全局一致：所有 map 对“同一个键该去哪个 reduce”要得出相同答案，否则 reduce 拿到的数据就不完整。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-overview"
+          ]
+        }
+      },
+      {
+        "id": "tb-move-computation",
+        "moduleId": "m-overview",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "移动计算与任务平等性",
+        "markdown": "运行一个 MapReduce 程序，会在集群的许多节点甚至所有节点上运行 mapping 任务。每个 mapper 加载的是存储在运行节点本地的文件集，这就是**移动计算**：把计算移动到数据所在节点，避免额外的数据传输开销。\n\n每一个 mapping 任务都是平等的：mapper 没有特定“标识物”与其关联，因此任意的 mapper 都可以处理任意的输入文件。\n\nmapping 阶段完成后，所生成的中间“键值对”数据必须在节点间交换，把具有相同键的数值发送到同一个 reducer 那里。这是 MapReduce 中**唯一的任务节点间通信过程**：map 任务之间不会交换任何信息，也不关心其他 map 任务的存在；不同的 reduce 任务之间同样不通信。用户不能显式地从一台机器发送信息到另一台机器，所有数据传送都由 Hadoop MapReduce 平台自身完成，并通过关联到数值上的不同键来隐式引导。这也是 Hadoop MapReduce 可靠性的基础元素：消除通信和副作用后，节点失效时任务可以被更优雅地重启。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000005"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "MapReduce 工作流程"
+              ],
+              "lineStart": 63,
+              "lineEnd": 206,
+              "assetRefs": [],
+              "excerptSha256": "96e8aaeb33a6c988cc81220e170c629872b330631f81682acafed04ac04fc2bb"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-stages-list",
+        "moduleId": "m-input-split",
+        "depth": "core",
+        "kind": "procedure",
+        "title": "教材给出的执行步骤",
+        "markdown": "教材描述的一个简单 MapReduce 任务执行流程如下：\n\n1. **JobTracker** 负责在分布式环境中实现客户端创建任务并提交。\n2. **InputFormat** 做 Map 前的预处理：验证输入格式是否符合 JobConfig 的输入定义（专门定义或 Writable 的子类）；把输入文件切分为逻辑上的输入 InputSplit；再通过 RecordReader 处理经过分片的一组 records，输出给 Map。\n3. 把 RecordReader 处理后的结果作为 Map 的输入，Map 执行定义的 Map 逻辑，输出处理后的 `<key, value>` 对到临时中间文件。\n4. **Shuffle 与 Partitioner**：为了让 reduce 可以并行处理 map 结果，必须对 map 的输出进行一定的排序和分割，再交给对应的 reduce。Partitioner 是选择配置，主要作用是在多个 Reduce 的情况下指定 Map 的结果由某一个 Reduce 处理，每一个 Reduce 都会有单独的输出文件。\n6. **Reduce** 执行具体的业务逻辑，即用户编写的处理数据得到结果的业务，并把处理结果输出给 OutputFormat。\n7. **OutputFormat** 验证输出目录是否已经存在、输出结果类型是否符合 Config 中配置的类型，都成立时输出 Reduce 汇总后的结果。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000005"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "MapReduce 工作流程"
+              ],
+              "lineStart": 63,
+              "lineEnd": 206,
+              "assetRefs": [],
+              "excerptSha256": "96e8aaeb33a6c988cc81220e170c629872b330631f81682acafed04ac04fc2bb"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-stage-checklist",
+        "moduleId": "m-input-split",
+        "depth": "support",
+        "kind": "table",
+        "title": "模型补充：按数据形态整理的阶段检查表",
+        "markdown": "把教材步骤整理成一张检查表，便于用“数据此刻是什么形态”定位阶段：\n\n| 阶段 | 主要输入 | 主要输出 | 责任方 |\n|---|---|---|---|\n| 提交 | 客户端作业配置 | 待执行的 job | JobTracker |\n| 输入预处理 | HDFS 文件 | InputSplit | InputFormat / FileInputFormat |\n| 记录读取 | InputSplit | `<key, value>` 记录流 | RecordReader |\n| Map | 记录流 | 中间 `<key, value>` | 用户 Mapper |\n| Shuffle | map 输出 | 按 partition 归并的数据 | Partitioner 与框架 |\n| Reduce | 同一 key 的值迭代器 | 归约结果 | 用户 Reducer |\n| 输出 | 归约结果 | part-nnnnn 文件 | OutputFormat / RecordWriter |\n\n教材 4.4.2 的步骤编号从 4 直接跳到 6，并不是漏掉了一个独立阶段：partitioner 属于第 4 步 shuffle 的一部分。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-stages-list"
+          ]
+        }
+      },
+      {
+        "id": "tb-input-format",
+        "moduleId": "m-input-split",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "InputFormat 与常见输入格式",
+        "markdown": "InputFormat 类定义了如何分割和读取输入文件，提供三个功能：选择作为输入的文件或对象；定义把文件划分到任务的 InputSplit；为 RecordReader 读取文件提供工厂方法。\n\nFileInputFormat 是所有操作文件的 InputFormat 类的抽象父类：开启 Hadoop 作业时它得到一个路径参数，读取该文件夹内的所有文件（默认不包括子文件夹），再把这些文件拆分为一个或多个 InputSplit；可通过 JobConf 的 setInputFormat() 方法设定输入格式。\n\n- **TextInputFormat**（默认）把每一行作为单独记录、不做解析，键是该行的字节偏移量，值是行内容，适合日志等按行数据。\n- **KeyValueInputFormat** 同样按行读取，但通过搜寻 tab 字符把行拆为键值对，适合把一个作业的输出作为下一个作业的输入。\n- **SequenceFileInputFormat** 读取 Hadoop 特有的二进制 SequenceFile，支持块压缩和多种数据类型的序列化，很适合作为作业间的中间数据。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000005"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "MapReduce 工作流程"
+              ],
+              "lineStart": 63,
+              "lineEnd": 206,
+              "assetRefs": [],
+              "excerptSha256": "96e8aaeb33a6c988cc81220e170c629872b330631f81682acafed04ac04fc2bb"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-split",
+        "moduleId": "m-input-split",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "InputSplit 与任务分派",
+        "markdown": "一个输入块（InputSplit）描述了构成 MapReduce 程序中单个 map 任务的一个单元。把一个 MapReduce 程序应用到一个数据集上，即一个作业，会由几个（也可能几百个）任务组成；Map 任务可能读取整个文件，但一般是读取文件的一部分。\n\n默认情况下，FileInputFormat 及其子类以 64MB 为基数拆分文件（与 HDFS 的 Block 默认大小相同，Hadoop 建议 split 大小与此相同），可在 mapred.min.split.size 参数或具体作业的 JobConf 对象中调整。按块处理让多个 map 任务并行操作同一个文件；文件块分散在集群不同节点上，任务因此可以被调度到数据所在节点，单个块本地处理，避免跨节点传输。\n\n输入格式定义了 mapping 阶段的 map 任务列表，每个任务对应一个输入块；任务按输入块所在的物理地址分派，同一节点可能运行多个 map，节点最大任务并行数由 mapred.tasktracker.map.tasks.maximum 参数控制。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000005"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "MapReduce 工作流程"
+              ],
+              "lineStart": 63,
+              "lineEnd": 206,
+              "assetRefs": [],
+              "excerptSha256": "96e8aaeb33a6c988cc81220e170c629872b330631f81682acafed04ac04fc2bb"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-record-reader",
+        "moduleId": "m-map",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "RecordReader 把分片变成键值对",
+        "markdown": "InputSplit 定义了如何切分工作，但没有描述如何去访问它。RecordReader 类则是实际用来加载数据，并把数据转换为适合 mapper 读取的键值对。RecordReader 实例由输入格式定义：默认的 TextInputFormat 提供 LineRecordReader，它把输入文件的每一行作为一个新的值，关联到该行的键是这一行在文件中的字节偏移量。\n\nRecordReader 会在输入块上被重复调用，直到整个输入块被处理完毕；每一次调用 RecordReader 都会调用 Mapper 的 map() 方法。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000005"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "MapReduce 工作流程"
+              ],
+              "lineStart": 63,
+              "lineEnd": 206,
+              "assetRefs": [],
+              "excerptSha256": "96e8aaeb33a6c988cc81220e170c629872b330631f81682acafed04ac04fc2bb"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-reader-trace",
+        "moduleId": "m-map",
+        "depth": "support",
+        "kind": "worked-example",
+        "title": "模型补充：200MB 日志的读取推演",
+        "markdown": "以默认 64MB split 和 TextInputFormat 为例：一个 200MB 的日志文件会被切成 4 个输入块（64MB、64MB、64MB、8MB），对应 4 个 map 任务。\n\n若第二个块中有一行 `2026-11-20 ERROR disk full`，LineRecordReader 交给 map() 的键是该行在文件中的字节偏移量（一个长整数），值是整行文本。这一过程只发生在本地块上，map 不需要知道其他块的存在，这正是 mapper 之间“平等且无标识”的含义。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-record-reader",
+            "tb-split"
+          ]
+        }
+      },
+      {
+        "id": "tb-mapper",
+        "moduleId": "m-map",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "Mapper 的执行与隔离",
+        "markdown": "Mapper 执行了 MapReduce 程序第一阶段中由用户定义的工作：给定一个键值对，map() 方法会生成一个或多个键值对，这些键值对会被送到 Reducer 那里。\n\n对于整个作业输入部分的每一个 map 任务（输入块），每一个新的 Mapper 实例都会在单独的 Java 进程中被初始化，mapper 之间不能进行通信。这就使得每一个 map 任务的可靠性不受其他 map 任务的影响，只由本地机器的可靠性来决定。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000005"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "MapReduce 工作流程"
+              ],
+              "lineStart": 63,
+              "lineEnd": 206,
+              "assetRefs": [],
+              "excerptSha256": "96e8aaeb33a6c988cc81220e170c629872b330631f81682acafed04ac04fc2bb"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-shuffle-definition",
+        "moduleId": "m-shuffle-map",
+        "depth": "core",
+        "kind": "definition",
+        "title": "Shuffle 的定义与两端结构",
+        "markdown": "在 MapReduce 流程中，为了让 reduce 可以并行处理 map 结果，必须对 map 的输出进行一定的排序和分割，然后再交给对应的 reduce；这个把 map 输出进一步整理并交给 reduce 的过程，就称为 **shuffle**。教材称它是 MapReduce 工作流程的核心，也被称为“奇迹发生的地方”。\n\nshuffle 过程包含在 map 和 reduce 两端，描述数据从 map task 输出到 reduce task 输入的这段过程。map 端对 map 结果进行划分（partition）、排序（sort）和溢写（spill），然后把属于同一个划分的输出合并在一起写到磁盘，同时按照不同的划分将结果发送给对应的 reduce。reduce 端把各个 map 送来的、属于同一个划分的输出进行合并（merge），再对合并结果排序，最后交给 reduce 处理。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000005"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "MapReduce 工作流程"
+              ],
+              "lineStart": 63,
+              "lineEnd": 206,
+              "assetRefs": [],
+              "excerptSha256": "96e8aaeb33a6c988cc81220e170c629872b330631f81682acafed04ac04fc2bb"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-partition",
+        "moduleId": "m-shuffle-map",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "Partition 与 Partitioner",
+        "markdown": "每一个 reduce 节点会被分配得到“map 输出的键集合”中的一个不同子集合，这些子集合（被称为 partitions）是 reduce 任务的输入数据。每一个 map 任务生成的键值对可能隶属于任意的 partition，但有着相同键的数值总是在一起被 reduce，不管它来自哪个 mapper。因此，所有的 map 节点必须就“把不同的中间数据发往何处”达成一致。\n\nPartitioner 类就是用来决定给定键值对的去向；默认的分类器会计算键的哈希值，并基于这个结果把键赋到相应的 partition 上。以 WordCount 为例，默认做法是对 key 做哈希后再用 reduce task 数量取模，即 hash(key) mod R，其中 R 表示 reducer 的数量；默认取模只是为了平均 reduce 的处理能力，用户可按需求定制 Partitioner 并设置到 job 上。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000005"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "MapReduce 工作流程"
+              ],
+              "lineStart": 63,
+              "lineEnd": 206,
+              "assetRefs": [],
+              "excerptSha256": "96e8aaeb33a6c988cc81220e170c629872b330631f81682acafed04ac04fc2bb"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-spill",
+        "moduleId": "m-shuffle-map",
+        "depth": "core",
+        "kind": "procedure",
+        "title": "缓冲区、溢写与排序",
+        "markdown": "每个 map task 都有一个内存缓冲区，存储 map 的输出结果；当缓冲区快满时，需要把缓冲区的数据以临时文件方式存放到磁盘；当整个 map task 结束后，再对磁盘中该 task 产生的所有临时文件做合并，生成最终的正式输出文件，等待 reduce task 来拉取数据。\n\n这个内存缓冲区有大小限制，默认是 100MB。从内存往磁盘写数据的过程称为 **Spill（溢写）**，由单独线程完成，不影响往缓冲区写 map 结果的线程。整个缓冲区有一个溢写比例 spill.percent，默认 0.8：当缓冲区数据达到阈值（100MB × 0.8 = 80MB）时，溢写线程启动，锁定这 80MB 内存执行溢写，map 输出结果还可以继续往剩下的 20MB 内存中写，互不影响。\n\n溢写线程启动后，需要对这 80MB 空间内的 key 做排序（Sort）；排序是 MapReduce 模型默认的行为，针对的是序列化后的字节。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000005"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "MapReduce 工作流程"
+              ],
+              "lineStart": 63,
+              "lineEnd": 206,
+              "assetRefs": [],
+              "excerptSha256": "96e8aaeb33a6c988cc81220e170c629872b330631f81682acafed04ac04fc2bb"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-combine",
+        "moduleId": "m-shuffle-map",
+        "depth": "core",
+        "kind": "warning",
+        "title": "Combiner 的收益与边界",
+        "markdown": "为了进一步减少从 map 端到 reduce 端需要传输的数据量，还可以在 map 端执行 combine 操作。对 WordCount 例子，如果在同一个 map task 的结果中有很多个像 “aaa” 一样出现多次的 key，就应该把它们的值合并到一起：`<\"aaa\", 1>`、`<\"aaa\", 1>` 经过 combine 后得到 `<\"aaa\", 2>`。在 MapReduce 术语中，reduce 单纯指 reduce 端从多个 map task 取数据做计算的过程，除此以外非正式地合并数据只能算作 combine；实际上，MapReduce 中将 Combiner 等同于 Reducer。\n\nCombiner 的使用必须慎重：Combiner 的输出是 Reducer 的输入，它**绝不能改变最终的计算结果**。一般而言，Combiner 只应该用于 Reduce 的输入 key/value 与输出 key/value 类型完全一致、且不影响最终结果的场景，比如累加、最大值。用得好，它对 job 执行效率有帮助；反之，则会影响 reduce 的最终结果。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000005"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "MapReduce 工作流程"
+              ],
+              "lineStart": 63,
+              "lineEnd": 206,
+              "assetRefs": [],
+              "excerptSha256": "96e8aaeb33a6c988cc81220e170c629872b330631f81682acafed04ac04fc2bb"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-merge-map",
+        "moduleId": "m-shuffle-map",
+        "depth": "core",
+        "kind": "procedure",
+        "title": "溢写文件归并与 map 端收尾",
+        "markdown": "每次溢写会在磁盘上生成一个溢写文件；如果 map 的输出结果真的很大、发生多次溢写，磁盘上就会存在多个溢写文件。当 map task 真正完成时，内存缓冲区中的数据也全部溢写到磁盘形成一个溢写文件，因此磁盘上至少有一个溢写文件。由于最终文件只允许有一个，需要把这些溢写文件归并到一起，这个过程叫 **Merge**。\n\nmerge 时相同 key 会合并成 group：例如 “aaa” 在某个 map task 读取时值是 5、在另一个 map 读取时值是 8，merge 后得到形如 `<\"aaa\", {5, 8, 2}>` 的 group，数组中的值来自不同溢写文件。因为 merge 是把多个溢写文件合并到一个文件，过程中也可能出现相同 key，如果 client 设置过 Combiner，也会用它来合并相同的 key。\n\n至此 map 端工作结束，最终文件存放在 TaskTracker 能够访问的某个本地目录内。每个 reduce task 不断通过 RPC 从 JobTracker 获取 map task 是否完成的信息；一旦获知某台 TaskTracker 上的 map task 执行完成，shuffle 的后半段过程就开始启动。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000005"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "MapReduce 工作流程"
+              ],
+              "lineStart": 63,
+              "lineEnd": 206,
+              "assetRefs": [],
+              "excerptSha256": "96e8aaeb33a6c988cc81220e170c629872b330631f81682acafed04ac04fc2bb"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-spill-walkthrough",
+        "moduleId": "m-shuffle-map",
+        "depth": "support",
+        "kind": "worked-example",
+        "title": "模型补充：一次溢写的数值推演",
+        "markdown": "设 reduce 数 R = 3，某个 map 已输出大量 `<\"aaa\", 1>`。Partitioner 计算 hash(\"aaa\") mod 3 = 0，这些记录都被标记为发往 0 号 reduce，并连同 partition 编号写入缓冲区。缓冲区达到 80MB 时触发溢写：先对 80MB 内序列化的 key 排序，再视配置执行 combine，把多条 `<\"aaa\", 1>` 压成 `<\"aaa\", k>` 后写盘。\n\n多次溢写后 merge 成最终文件，相同 key 汇聚成一个 group 等待 reduce 拉取。注意 combine 的边界：累加、求最大值可以提前合并；如果直接把“平均值”写成 combine，就会因为丢失原始值的个数而算出错误结果——这类计算需要携带 sum 与 count 两个分量才能安全合并。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-spill",
+            "tb-combine",
+            "tb-merge-map"
+          ]
+        }
+      },
+      {
+        "id": "tb-reduce-copy",
+        "moduleId": "m-shuffle-reduce",
+        "depth": "core",
+        "kind": "procedure",
+        "title": "reduce 端的复制与合并",
+        "markdown": "reduce task 在执行之前的工作，就是不断地拉取当前 job 里每个 map task 的最终结果，然后对从不同地方拉取过来的数据不断地做 merge，最终形成一个文件作为 reduce task 的输入文件。前提是它要从 JobTracker 那里获知有哪些 map task 已执行结束；在 Reducer 真正运行之前，所有时间都在拉取数据、做 merge，并不断重复。\n\n1. **复制过程**：reduce 进程启动一些数据复制线程（Fetcher），通过 HTTP 方式请求 map task 所在的 TaskTracker，获取 map task 的输出文件。因为 map task 早已结束，这些文件归 TaskTracker 管理在本地磁盘中。\n2. **Merge 阶段**：复制过来的数据先放入内存缓冲区。Shuffle 阶段 Reducer 不运行，可以把绝大部分内存都给 Shuffle 用。merge 有三种形式：内存到内存、内存到磁盘、磁盘到磁盘；默认情况下第一种不启用。内存数据量到达阈值后启动内存到磁盘的 merge，这也是溢写过程，设置了 Combiner 也会启用，从而在磁盘生成众多溢写文件；第二种 merge 一直运行到没有 map 端的数据，然后启动磁盘到磁盘的 merge 生成最终文件。\n3. **Reducer 的输入文件**：不断 merge 后生成一个“最终文件”，它可能存在于磁盘上，也可能存在于内存中；默认情况下存放于磁盘中。当 Reducer 的输入文件已定，整个 Shuffle 才最终结束，随后 Reducer 执行，把结果放到 HDFS 上。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000005"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "MapReduce 工作流程"
+              ],
+              "lineStart": 63,
+              "lineEnd": 206,
+              "assetRefs": [],
+              "excerptSha256": "96e8aaeb33a6c988cc81220e170c629872b330631f81682acafed04ac04fc2bb"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-output-format",
+        "moduleId": "m-reduce-output",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "Reducer 与 OutputFormat",
+        "markdown": "每一个 reduce 任务负责对那些关联到相同键上的所有数值进行归约（reducing），每一个节点收到的中间键集合在被送到具体 reducer 之前就已经被 Hadoop 自动排序。每个 reduce 任务都会创建一个 Reducer 实例，执行用户自定义代码：对每一个已被赋予到 reducer 的 partition 内的键，reduce() 方法只会调用一次，接收一个键和关联到该键的所有值的一个迭代器，迭代器会以未定义的顺序返回关联到同一个键的值。Reducer 也要接收 OutputCollector 和 Report 对象，它们像在 map() 方法中那样被使用。\n\n提供给 OutputCollector 的键值对会被写到输出文件中，写入方式由输出格式控制。OutputFormat 的功能与 InputFormat 类似，Hadoop 提供的实例会把文件写在本地磁盘或 HDFS 上。每一个 reducer 会把结果写在公共文件夹中一个单独的文件内，文件名一般是 part-nnnnn，其中 nnnnn 是关联到某个 reduce 任务的 partition 的 id；输出文件夹通过 FileOutputFormat.setOutputPath() 设置，输出格式通过 setOutputFormat() 设置。\n\n- **TextOutputFormat**（默认）以 “key + 制表符 + value” 的方式逐行输出。\n- **SequenceFileOutputFormat** 输出二进制文件，适合作为下一个 MapReduce 作业的输入。\n- **NullOutputFormat** 忽略收到的数据，不生成输出文件，适合在 reduce() 中自己写输出、又不想框架产生额外空文件的场景。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000005"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "MapReduce 工作流程"
+              ],
+              "lineStart": 63,
+              "lineEnd": 206,
+              "assetRefs": [],
+              "excerptSha256": "96e8aaeb33a6c988cc81220e170c629872b330631f81682acafed04ac04fc2bb"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-error-diagnose",
+        "moduleId": "m-reduce-output",
+        "depth": "core",
+        "kind": "warning",
+        "title": "模型补充：从现象定位阶段",
+        "markdown": "把流程当作排错地图，三个常见现象可以这样定位：\n\n- **reduce 长时间停在复制阶段**：先确认是否仍有 map 未完成，或 TaskTracker 上的 map 输出是否不可达，而不是先怀疑 reduce 代码。\n- **输出目录里的文件数等于 reduce 任务数、文件名都是 part-nnnnn**：说明 partition 与 reduce 数量配置生效；若文件数远少于预期，先检查 R 是否被设为 1。\n- **结果数值偏小却仍然正确**：通常说明 Combiner 在 map 端提前聚合，属于正常优化；若结果错误，优先检查 Combiner 是否改变了计算语义，例如把需要完整数据集的平均值直接写成了合并函数。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-reduce-copy",
+            "tb-output-format",
+            "tb-combine"
+          ]
+        }
+      },
+      {
+        "id": "model-summary",
+        "moduleId": "m-reduce-output",
+        "depth": "core",
+        "kind": "summary",
+        "title": "模型补充：一条链路与三个自检问题",
+        "markdown": "用一句话串起整条链路：**输入文件 → InputSplit → RecordReader → Mapper → partition / sort / spill / combine / merge → reduce 端 copy / merge → Reducer → OutputFormat**。\n\n自检时可以问三个问题：数据此刻是逻辑分片还是物理记录？它正在被哪个键的 partition 规则约束？它是否已经跨越了节点边界？能回答这三点，就能把大多数现象定位到正确的执行阶段。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-overview",
+            "tb-partition",
+            "tb-merge-map",
+            "tb-reduce-copy",
+            "tb-output-format"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "workflow-stage-check",
+        "type": "formative-check",
+        "title": "阶段定位小测",
+        "anchorBlockId": "model-error-diagnose",
+        "moduleId": "m-reduce-output",
+        "depth": "core",
+        "outcomeRefs": [
+          "trace-stages",
+          "diagnose-stage"
+        ],
+        "learningPurpose": "检查学习者能否把现象与 MapReduce 执行阶段对应起来，而不是只记住阶段名称。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "tb-stages-list",
+            "tb-split",
+            "tb-spill",
+            "tb-reduce-copy",
+            "tb-output-format"
+          ]
+        },
+        "config": {
+          "attempts": 2,
+          "items": [
+            "输出目录中只有 part-00000 一个文件，最可能的原因是什么？",
+            "reduce 卡在复制阶段且 map 已完成，应优先检查哪段链路？",
+            "某个 job 的计数结果正确但数值明显偏小，可能发生了什么？"
+          ]
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "请分别写出上述三个现象对应的执行阶段与判断依据；每个结论至少引用一个教材阶段（分片、Map、Shuffle、Reduce、输出）作为支持。"
+        }
+      }
+    ]
+  },
+  "subtitle": "MapReduce",
+  "clusterId": "chapter-1",
+  "clusterIds": [
+    "chapter-1"
+  ],
+  "role": "trunk",
+  "related": [],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-22c0afa994c4e0a587f2ff89",
+      "blockIds": [
+        "block-000005"
+      ],
+      "headingPath": [
+        "MapReduce",
+        "MapReduce 工作流程"
+      ],
+      "lineStart": 63,
+      "lineEnd": 206,
+      "assetRefs": [],
+      "excerptSha256": "96e8aaeb33a6c988cc81220e170c629872b330631f81682acafed04ac04fc2bb"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    1042,
+    1866
+  ],
+  "scale": 1.27
+}

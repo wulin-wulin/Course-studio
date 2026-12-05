@@ -1,0 +1,444 @@
+{
+  "id": "multi-class-svm",
+  "title": "多分类支持向量机",
+  "shortSummary": "介绍一对多、一对一与纠错输出码等多分类组织方式，并说明 SVM 多分类组合策略。",
+  "keyTerms": [
+    "多分类SVM",
+    "一对多",
+    "一对一",
+    "多对多",
+    "纠错输出码",
+    "ECOC"
+  ],
+  "animationType": "ecocDecoding",
+  "animationSuggestion": "按分类器顺序逐位填充预测码，同步用距离条显示预测码与各类码字的差距，并高亮当前最近的类别；可在某一位置演示单个分类器判错时最近码字保持不变。",
+  "difficulty": "进阶",
+  "importance": 0.8,
+  "prerequisites": [
+    "svm-margin-dual"
+  ],
+  "origin": "llm-extension",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "comparison-decision",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "以教材 3.5 节的三种拆分策略与 6.1 节的最大间隔为基础，按“策略比较—容错机制—落到 SVM 选型”的顺序重排，补充对比表、解码算例与选择清单，教材事实、数值与表述边界保持原样。",
+      "estimatedMinutes": 20,
+      "outcomes": [
+        {
+          "id": "explain-multi-class-strategies",
+          "text": "说明拆解法解决多分类问题的思路，并区分 OvO、OvR 与 MvM 的拆分与集成方式。"
+        },
+        {
+          "id": "compare-ovo-ovr",
+          "text": "比较 OvO 与 OvR 的分类器数量、训练样本用量与训练/测试开销，解释其取舍。"
+        },
+        {
+          "id": "apply-ecoc",
+          "text": "在给定编码矩阵下完成 ECOC 解码，并解释纠错能力的来源与码长的代价。"
+        },
+        {
+          "id": "compose-svm",
+          "text": "针对具体任务选择合适的多分类 SVM 组合策略并说明理由。"
+        }
+      ],
+      "misconceptions": [
+        "认为 OvO 要训练 $N(N-1)/2$ 个分类器，所以训练一定比 OvR 慢；实际上 OvO 的每个分类器只使用两个类别的样例，类别很多时训练开销通常更小。",
+        "认为 ECOC 的码越长分类效果一定越好；码更长只提高理论纠错能力，同时增加分类器数量与开销，不同划分造成的二分类难度差异也会影响实际性能。",
+        "把多分类 SVM 理解为必须直接求解一个多类最大间隔问题；教材的主线是用拆分策略把多分类任务化为多个二分类问题，再用二分类学习器求解。"
+      ],
+      "modules": [
+        {
+          "id": "problem-and-decomposition",
+          "title": "多分类任务与拆解思路",
+          "role": "concept-build",
+          "outcomeRefs": [
+            "explain-multi-class-strategies"
+          ],
+          "order": 0
+        },
+        {
+          "id": "ovo-ovr-costs",
+          "title": "OvO 与 OvR 的拆分与开销",
+          "role": "comparison",
+          "outcomeRefs": [
+            "explain-multi-class-strategies",
+            "compare-ovo-ovr"
+          ],
+          "order": 1
+        },
+        {
+          "id": "ecoc",
+          "title": "多对多与纠错输出码",
+          "role": "mechanism",
+          "outcomeRefs": [
+            "apply-ecoc"
+          ],
+          "order": 2
+        },
+        {
+          "id": "svm-binary-foundation",
+          "title": "作为基学习器的二分类 SVM",
+          "role": "foundation",
+          "outcomeRefs": [
+            "compose-svm"
+          ],
+          "order": 3
+        },
+        {
+          "id": "strategy-selection",
+          "title": "组合策略的选择",
+          "role": "decision",
+          "outcomeRefs": [
+            "compose-svm",
+            "compare-ovo-ovr"
+          ],
+          "order": 4
+        },
+        {
+          "id": "check-and-transfer",
+          "title": "检查与迁移",
+          "role": "check",
+          "outcomeRefs": [
+            "explain-multi-class-strategies",
+            "apply-ecoc",
+            "compose-svm"
+          ],
+          "order": 5
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-multi-class-strategies",
+          "compare-ovo-ovr",
+          "apply-ecoc",
+          "compose-svm"
+        ],
+        "method": "完成策略对比表、ECOC 解码算例与选择清单，并对一个给定任务说明选型理由。",
+        "successCriteria": [
+          "能说出 OvO、OvR、MvM 的拆分方式与分类器数量差异",
+          "能在给定编码矩阵下按最小距离完成解码并解释容错来源",
+          "能结合类别数与训练、测试预算给出多分类 SVM 组合方案"
+        ],
+        "nextPointId": "neural-network-basics"
+      }
+    },
+    "blocks": [
+      {
+        "id": "textbook-decomposition-idea",
+        "moduleId": "problem-and-decomposition",
+        "depth": "core",
+        "kind": "definition",
+        "title": "教材：多分类学习的拆解思路",
+        "markdown": "教材把多分类学习的基本思路概括为“拆解法”：面对 $N$ 个类别 $C_1,C_2,\\ldots,C_N$，先把多分类任务拆成若干个二分类任务，为每个二分类任务训练一个分类器；测试时再把这些分类器的预测集成成最终的多分类结果。教材同时指出，有些二分类方法可以直接推广到多分类，但在更多情形下采用的是这套基于二分类学习器的策略。由此，设计一个多分类方案要回答两个问题：怎样拆分，以及怎样集成。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000041"
+              ],
+              "headingPath": [
+                "多分类学习"
+              ],
+              "lineStart": 1413,
+              "lineEnd": 1460,
+              "assetRefs": [
+                "parts/part-0001/images/932d1237a425a58012a73bf279ecdf2206e876abcaa3f989cbcd7d018d9d7c58.jpg",
+                "parts/part-0001/images/33a9c96e24753250190b6306a33b0e1880a308077944b8837ac83127c7717c01.jpg",
+                "parts/part-0001/images/7dd4cb40779b22ed70d8996d9500a9c964e4169a8aed9a54b166256e838b7ed3.jpg"
+              ],
+              "excerptSha256": "6b76aec0fc64b9f9d642bb2d1fdd79731530d0f133648a52f61dbe46a48be8b9"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-decomposition-rationale",
+        "moduleId": "problem-and-decomposition",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "模型补充：拆解为什么值得做",
+        "markdown": "拆解法的价值在于复用成熟的二分类边界：每个子问题只需区分两类，可以直接调用已有的二分类算法。代价是把一次决策变成多次训练与多次预测，还需要一条明确的集成规则把多个输出合并成一个类别；子问题的类别比例也可能与原始任务不同，因此拆分方式和集成规则都会影响最终结果。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-decomposition-idea"
+          ]
+        }
+      },
+      {
+        "id": "textbook-ovo-ovr",
+        "moduleId": "ovo-ovr-costs",
+        "depth": "core",
+        "kind": "comparison",
+        "title": "教材：OvO 与 OvR 的拆分和集成",
+        "markdown": "设训练集 $D=\\{(\\boldsymbol{x}_1,y_1),\\ldots,(\\boldsymbol{x}_m,y_m)\\}$，$y_i\\in\\{C_1,\\ldots,C_N\\}$。\n\n- **OvO（一对一）**：把 $N$ 个类别两两配对，产生 $N(N-1)/2$ 个二分类任务；区分类别 $C_i$ 与 $C_j$ 的分类器以 $C_i$ 类样例为正例、$C_j$ 类样例为反例。测试时新样本提交给全部分类器，最终结果通过投票产生，即把被预测得最多的类别作为最终分类。\n- **OvR（一对其余）**：每次把一个类的样例作为正例、其余所有类的样例作为反例，共训练 $N$ 个分类器。测试时若只有一个分类器预测为正类，就取该类别；若有多个分类器预测为正类，通常比较各分类器的预测置信度，取置信度最大的类别。\n\n开销上，OvR 只需 $N$ 个分类器，OvO 需要 $N(N-1)/2$ 个，因此 OvO 的存储与测试时间开销通常更大；但 OvR 的每个分类器都使用全部训练样例，OvO 的每个分类器只用到两个类的样例，所以在类别很多时 OvO 的训练开销通常更小。预测性能取决于具体的数据分布，多数情形下两者差不多。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000041"
+              ],
+              "headingPath": [
+                "多分类学习"
+              ],
+              "lineStart": 1413,
+              "lineEnd": 1460,
+              "assetRefs": [
+                "parts/part-0001/images/932d1237a425a58012a73bf279ecdf2206e876abcaa3f989cbcd7d018d9d7c58.jpg",
+                "parts/part-0001/images/33a9c96e24753250190b6306a33b0e1880a308077944b8837ac83127c7717c01.jpg",
+                "parts/part-0001/images/7dd4cb40779b22ed70d8996d9500a9c964e4169a8aed9a54b166256e838b7ed3.jpg"
+              ],
+              "excerptSha256": "6b76aec0fc64b9f9d642bb2d1fdd79731530d0f133648a52f61dbe46a48be8b9"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-ovo-ovr-cost-table",
+        "moduleId": "ovo-ovr-costs",
+        "depth": "core",
+        "kind": "table",
+        "title": "模型补充：OvO 与 OvR 的统一比较维度",
+        "markdown": "把教材的几条结论放进同一张表，比较时先对齐维度，再谈取舍。\n\n| 比较维度 | OvO（一对一） | OvR（一对其余） |\n|---|---|---|\n| 分类器数量 | $N(N-1)/2$ | $N$ |\n| 单个分类器的训练样本 | 仅两个类别的样例 | 全部训练样例 |\n| 存储与测试开销 | 通常更大 | 通常更小 |\n| 类别很多时的训练开销 | 通常更小 | 通常更大 |\n| 集成规则 | 投票，取被预测最多的类别 | 唯一正类直接取，否则比较置信度 |\n| 典型情境 | 类别数多、单类样本多、测试预算充足 | 类别数不多、希望分类器与测试开销小 |",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-ovo-ovr"
+          ]
+        }
+      },
+      {
+        "id": "textbook-ecoc",
+        "moduleId": "ecoc",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材：多对多与纠错输出码 ECOC",
+        "markdown": "**MvM（多对多）** 每次把若干个类作为正类、若干个其他类作为反类；OvO 与 OvR 都是 MvM 的特例。教材强调 MvM 的正、反类构造必须有专门设计，不能随意选取，其中最常用的一种是**纠错输出码（ECOC）**，它把编码思想引入类别拆分，并让解码过程具有容错性。\n\nECOC 分两步：\n\n- **编码**：对 $N$ 个类别做 $M$ 次划分，每次把一部分类别划为正类、一部分划为反类，形成一个二分类训练集，共得到 $M$ 个训练集和 $M$ 个分类器。划分由**编码矩阵**指定，常见形式有二元码（只区分正、反类）与三元码（除正、反类外还可指定“停用类”，表示该分类器不使用这一类样本）。\n- **解码**：$M$ 个分类器分别对测试样本预测，这些预测标记组成一个编码；把该预测编码与每个类别各自的编码比较，返回距离最小的类别作为最终预测结果。\n\n教材用图 3.5(a) 的二元码说明容错能力：测试样本的正确预测编码是 $(-1,+1,+1,-1,+1)$，若分类器 $f_2$ 出错，编码变成 $(-1,-1,+1,-1,+1)$，按欧氏距离它仍然最接近 $C_3$，因此最终类别依然正确。通常编码越长纠错能力越强，但所需分类器越多，计算与存储开销也越大；对有限类别数，可能的组合数目有限，码长超过一定范围后便失去意义。对同等长度的编码，任意两个类别之间的编码距离越远，理论纠错能力越强；但码长稍大时确定最优编码是 NP 难问题，而且理论性质更好的编码可能对应更难的二分类子问题，最终模型性能未必更好。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000041"
+              ],
+              "headingPath": [
+                "多分类学习"
+              ],
+              "lineStart": 1413,
+              "lineEnd": 1460,
+              "assetRefs": [
+                "parts/part-0001/images/932d1237a425a58012a73bf279ecdf2206e876abcaa3f989cbcd7d018d9d7c58.jpg",
+                "parts/part-0001/images/33a9c96e24753250190b6306a33b0e1880a308077944b8837ac83127c7717c01.jpg",
+                "parts/part-0001/images/7dd4cb40779b22ed70d8996d9500a9c964e4169a8aed9a54b166256e838b7ed3.jpg"
+              ],
+              "excerptSha256": "6b76aec0fc64b9f9d642bb2d1fdd79731530d0f133648a52f61dbe46a48be8b9"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-ecoc-decode-example",
+        "moduleId": "ecoc",
+        "depth": "core",
+        "kind": "worked-example",
+        "title": "模型补充：一次带错误的 ECOC 解码",
+        "markdown": "用四类、五分类器的二元码把教材的容错结论算一遍。设编码矩阵为：\n\n| 类别 | $f_1$ | $f_2$ | $f_3$ | $f_4$ | $f_5$ |\n|---|---|---|---|---|---|\n| $C_1$ | +1 | +1 | +1 | -1 | +1 |\n| $C_2$ | -1 | -1 | -1 | +1 | -1 |\n| $C_3$ | -1 | +1 | +1 | -1 | +1 |\n| $C_4$ | +1 | -1 | +1 | +1 | -1 |\n\n测试样本本应得到与 $C_3$ 相同的码字 $(-1,+1,+1,-1,+1)$，但分类器 $f_2$ 判错，实际预测码为 $(-1,-1,+1,-1,+1)$。按欧氏距离与各类码字比较：\n\n| 候选类别 | 码字 | 欧氏距离 |\n|---|---|---|\n| $C_1$ | $(+1,+1,+1,-1,+1)$ | $\\sqrt{8}\\approx 2.83$ |\n| $C_2$ | $(-1,-1,-1,+1,-1)$ | $\\sqrt{12}\\approx 3.46$ |\n| $C_3$ | $(-1,+1,+1,-1,+1)$ | $2$ |\n| $C_4$ | $(+1,-1,+1,+1,-1)$ | $\\sqrt{12}\\approx 3.46$ |\n\n距离最小的仍是 $C_3$：单个分类器的错误只让预测码偏离一个位置，没有改变最近的码字，这就是“纠错”的来源。若错误位增多，使预测码越过与另一码字的中点，解码才会给出错误类别。解码结果依赖码字之间的距离结构，而不是某一位的具体取值。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-ecoc"
+          ]
+        }
+      },
+      {
+        "id": "textbook-svm-chapter",
+        "moduleId": "svm-binary-foundation",
+        "depth": "support",
+        "kind": "note",
+        "title": "教材：第 6 章的支持向量机主题",
+        "markdown": "教材第 6 章以支持向量机为主题，从间隔与支持向量讲起，再逐步讨论对偶问题、核函数与软间隔等内容。本章的出发点是一个二分类问题：在样本空间中寻找能把两类样本分开的划分超平面。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000082"
+              ],
+              "headingPath": [
+                "支持向量机"
+              ],
+              "lineStart": 2726,
+              "lineEnd": 2727,
+              "assetRefs": [],
+              "excerptSha256": "10a7468d7932db5ebde8021c827962a85c92a23dee85b542d5d87423478fe460"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-max-margin",
+        "moduleId": "svm-binary-foundation",
+        "depth": "core",
+        "kind": "formula",
+        "title": "教材：间隔、支持向量与最大间隔",
+        "markdown": "给定二分类训练样本集 $D=\\{(\\boldsymbol{x}_1,y_1),\\ldots,(\\boldsymbol{x}_m,y_m)\\}$，$y_i\\in\\{-1,+1\\}$。样本空间中的划分超平面可用线性方程 $$\\boldsymbol{w}^{\\mathrm{T}}\\boldsymbol{x}+b=0$$ 描述，其中 $\\boldsymbol{w}$ 为法向量、决定超平面方向，$b$ 为位移项、决定超平面与原点的距离。任意点 $\\boldsymbol{x}$ 到超平面的距离为 $$r=\\frac{|\\boldsymbol{w}^{\\mathrm{T}}\\boldsymbol{x}+b|}{\\|\\boldsymbol{w}\\|}.$$ 若超平面能将训练样本正确分类，总可通过缩放使 $$y_i(\\boldsymbol{w}^{\\mathrm{T}}\\boldsymbol{x}_i+b)\\ge 1,\\quad i=1,\\ldots,m$$ 成立。使该约束取等号的训练样本被称为**支持向量**；两个异类支持向量到超平面的距离之和 $$\\gamma=\\frac{2}{\\|\\boldsymbol{w}\\|}$$ 称为**间隔**。要找到具有最大间隔的划分超平面，只需最小化 $\\frac{1}{2}\\|\\boldsymbol{w}\\|^2$ 并满足上述约束，这就是支持向量机的基本型。间隔看似只与 $\\boldsymbol{w}$ 有关，但 $b$ 会通过约束隐式影响 $\\boldsymbol{w}$ 的取值。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000083"
+              ],
+              "headingPath": [
+                "间隔与支持向量"
+              ],
+              "lineStart": 2728,
+              "lineEnd": 2789,
+              "assetRefs": [
+                "parts/part-0002/images/f5e8ea77d56815e888649aa5949c1b02b7bd389302c9d298a690f5715f3259ef.jpg",
+                "parts/part-0002/images/a6b374d278bdd26136f39ca8344ebe79eb87292a9e299f2f84b314978e01c374.jpg"
+              ],
+              "excerptSha256": "5175f7ef5d3bcead161b9c275099b0ee7eebe540c1ea703c750bc00fcdcf6006"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-svm-composition",
+        "moduleId": "strategy-selection",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "模型补充：把二分类 SVM 组合成多分类器",
+        "markdown": "教材给出的二分类 SVM 输出一个最大间隔划分超平面。把这样的二分类 SVM 当作基学习器，再按前面三种拆分策略组织，就是最直接的多分类组合方式。选型时按三个问题依次判断：\n\n1. **类别数 $N$ 与各类样本量**：$N$ 大且单类样本多时，OvO 的 $N(N-1)/2$ 个分类器各自只训练两类样本，单个子问题更轻；$N$ 不太大时，OvR 的 $N$ 个分类器在存储与测试上更省。\n2. **训练与测试预算偏向哪一侧**：OvO 训练便宜、预测要跑全部分类器；OvR 每个分类器都用全部样本，训练更贵但预测只需 $N$ 个输出。\n3. **是否需要容错**：需要容忍个别基分类器出错时，改用带冗余的 ECOC 编码，用解码距离抵消少量错误。\n\n对 SVM 而言，每个基学习器都要解一次凸二次规划，分类器数量直接决定训练总量，因此第一步的数量估算不能只看公式，还要结合单次求解的代价。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-svm-chapter",
+            "textbook-max-margin"
+          ]
+        }
+      },
+      {
+        "id": "model-selection-checklist",
+        "moduleId": "check-and-transfer",
+        "depth": "core",
+        "kind": "summary",
+        "title": "模型补充：选型清单与自测",
+        "markdown": "选择组合策略时按顺序核对：\n\n- 先数类别数 $N$：$N$ 较小（如 3 至 5 类）时，OvR 的 $N$ 个分类器通常最省事；$N$ 很大时先估算 $N(N-1)/2$ 是否可接受。\n- 再估训练与预测预算：训练重、预测轻选 OvO；预测重、训练可承受选 OvR。\n- 需要容错时改看 ECOC：确定码长 $M$、写出编码矩阵、训练 $M$ 个基分类器，解码时比较预测码与各类码字的距离。\n- 最后检查集成规则能否唯一确定结果：OvR 出现多个正类时用置信度打破平局，ECOC 用最小距离。\n\n自测：某任务有 8 个类别，测试阶段延迟要求严格，训练资源充足，应优先考虑哪种策略？按清单，OvR 只需 8 个分类器，预测开销远小于 OvO 的 $8\\times 7/2=28$ 个分类器，因此在训练资源允许时优先 OvR；若类别数继续增大、单类样本充足，再重新核算 OvO 的训练优势。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "model-ovo-ovr-cost-table",
+            "model-svm-composition"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "ecoc-decode-check",
+        "type": "formative-check",
+        "title": "ECOC 解码小测",
+        "anchorBlockId": "model-ecoc-decode-example",
+        "moduleId": "ecoc",
+        "depth": "core",
+        "outcomeRefs": [
+          "apply-ecoc"
+        ],
+        "learningPurpose": "检查学习者能否按编码矩阵独立完成解码，并解释单个分类器出错时结果为何仍然正确。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "textbook-ecoc",
+            "model-ecoc-decode-example"
+          ]
+        },
+        "config": {
+          "attempts": 2
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "给定编码矩阵与预测码，逐项计算预测码到各个类别码字的欧氏距离，写出距离最小的类别，并说明若有一个分类器判错、最近码字是否改变。"
+        }
+      }
+    ]
+  },
+  "subtitle": "支持向量机",
+  "clusterId": "cluster-svm",
+  "clusterIds": [
+    "cluster-svm"
+  ],
+  "role": "branch",
+  "related": [
+    "one-class-svm",
+    "logistic-regression"
+  ],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-1d0bf30c98851dd466e39864",
+      "blockIds": [
+        "block-000041"
+      ],
+      "headingPath": [
+        "多分类学习"
+      ],
+      "lineStart": 1413,
+      "lineEnd": 1460,
+      "assetRefs": [
+        "parts/part-0001/images/932d1237a425a58012a73bf279ecdf2206e876abcaa3f989cbcd7d018d9d7c58.jpg",
+        "parts/part-0001/images/33a9c96e24753250190b6306a33b0e1880a308077944b8837ac83127c7717c01.jpg",
+        "parts/part-0001/images/7dd4cb40779b22ed70d8996d9500a9c964e4169a8aed9a54b166256e838b7ed3.jpg"
+      ],
+      "excerptSha256": "6b76aec0fc64b9f9d642bb2d1fdd79731530d0f133648a52f61dbe46a48be8b9"
+    },
+    {
+      "materialId": "doc-1d0bf30c98851dd466e39864",
+      "blockIds": [
+        "block-000082"
+      ],
+      "headingPath": [
+        "支持向量机"
+      ],
+      "lineStart": 2726,
+      "lineEnd": 2727,
+      "assetRefs": [],
+      "excerptSha256": "10a7468d7932db5ebde8021c827962a85c92a23dee85b542d5d87423478fe460"
+    },
+    {
+      "materialId": "doc-1d0bf30c98851dd466e39864",
+      "blockIds": [
+        "block-000083"
+      ],
+      "headingPath": [
+        "间隔与支持向量"
+      ],
+      "lineStart": 2728,
+      "lineEnd": 2789,
+      "assetRefs": [
+        "parts/part-0002/images/f5e8ea77d56815e888649aa5949c1b02b7bd389302c9d298a690f5715f3259ef.jpg",
+        "parts/part-0002/images/a6b374d278bdd26136f39ca8344ebe79eb87292a9e299f2f84b314978e01c374.jpg"
+      ],
+      "excerptSha256": "5175f7ef5d3bcead161b9c275099b0ee7eebe540c1ea703c750bc00fcdcf6006"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    754,
+    1512
+  ],
+  "scale": 0.92
+}

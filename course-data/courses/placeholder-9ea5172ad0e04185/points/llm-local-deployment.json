@@ -1,0 +1,891 @@
+{
+  "id": "llm-local-deployment",
+  "title": "大模型的本地部署与低资源部署策略",
+  "shortSummary": "大模型本地部署的低资源策略，包括量化、显存优化与推理部署的基本方法。",
+  "keyTerms": [
+    "本地部署",
+    "低资源",
+    "量化",
+    "显存优化"
+  ],
+  "animationType": "quantizationRoundTrip",
+  "animationSuggestion": "以数轴形式展示浮点值向整数格点吸附，随后反向恢复到近似值；可切换对称与非对称两组参数，对比同一数据下的覆盖范围与误差大小，并提供重播。",
+  "difficulty": "中等",
+  "importance": 0.85,
+  "prerequisites": [
+    "llm-transformer-architecture"
+  ],
+  "origin": "llm-extension",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "mechanism-then-strategy-decision",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "保留教材量化的定义、公式、数值与实验结论，围绕本地部署任务重排为先理解量化机理、再比较策略、最后落到工具选型与应用检查。",
+      "estimatedMinutes": 20,
+      "outcomes": [
+        {
+          "id": "explain-deployment-constraint",
+          "text": "解释大模型本地部署为何受显存与解码代价限制，并说明量化在低资源部署中的作用。"
+        },
+        {
+          "id": "explain-quantization-math",
+          "text": "用量化与反量化公式说明缩放因子、零点因子和量化误差的含义。"
+        },
+        {
+          "id": "analyze-quantization-methods",
+          "text": "区分对称/非对称、不同粒度以及 PTQ 中的权重量化与权重+激活量化代表方法的取舍。"
+        },
+        {
+          "id": "choose-deployment-strategy",
+          "text": "针对给定显存预算选择合适的量化精度与部署工具，并说明精度补偿与验证方式。"
+        }
+      ],
+      "misconceptions": [
+        "把量化误差理解为数字位数越多一定越好，而忽略相同显存下更大模型配更低精度往往更优。",
+        "认为权重和激活值可以同等难度地量化，忽略激活值异常值使其更难压缩。"
+      ],
+      "modules": [
+        {
+          "id": "deployment-problem",
+          "title": "低资源部署的问题与目标",
+          "role": "problem-intro",
+          "outcomeRefs": [
+            "explain-deployment-constraint"
+          ],
+          "order": 0
+        },
+        {
+          "id": "quantization-fundamentals",
+          "title": "量化的数学机理",
+          "role": "core-mechanism",
+          "outcomeRefs": [
+            "explain-quantization-math"
+          ],
+          "order": 1
+        },
+        {
+          "id": "quantization-taxonomy",
+          "title": "量化策略的分类与示例",
+          "role": "comparison",
+          "outcomeRefs": [
+            "explain-quantization-math",
+            "analyze-quantization-methods"
+          ],
+          "order": 2
+        },
+        {
+          "id": "post-training-quantization",
+          "title": "大模型训练后量化方法",
+          "role": "method-survey",
+          "outcomeRefs": [
+            "analyze-quantization-methods"
+          ],
+          "order": 3
+        },
+        {
+          "id": "local-deployment-toolchain",
+          "title": "本地部署工具链与实践",
+          "role": "procedure",
+          "outcomeRefs": [
+            "choose-deployment-strategy"
+          ],
+          "order": 4
+        },
+        {
+          "id": "evidence-and-practice",
+          "title": "经验结论、选型与检查",
+          "role": "evidence-and-check",
+          "outcomeRefs": [
+            "analyze-quantization-methods",
+            "choose-deployment-strategy"
+          ],
+          "order": 5
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-deployment-constraint",
+          "explain-quantization-math",
+          "analyze-quantization-methods",
+          "choose-deployment-strategy"
+        ],
+        "method": "完成显存受限场景的量化与部署选型练习，并写出依据教材公式和经验结论的理由。",
+        "successCriteria": [
+          "能写出量化与反量化公式并解释 S 与 Z 的作用",
+          "能说出激活值比权重更难量化的原因",
+          "能针对给定显存选出合理精度与工具并说明补偿方式"
+        ],
+        "summaryBlockId": "model-summary-bridge",
+        "nextPointId": "lab-r1-distill-deployment"
+      }
+    },
+    "blocks": [
+      {
+        "id": "tb-deployment-motivation",
+        "moduleId": "deployment-problem",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "教材：低资源部署的问题与量化的定位",
+        "markdown": "由于大模型参数量巨大，在解码阶段需要占用大量显存，因而在实际应用中部署代价非常高。**低资源部署策略**的核心是用一种常用的模型压缩方法——**模型量化（Model Quantization）**——来减少大模型的显存占用，从而使模型能在资源有限的环境下使用。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000259"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "低资源部署策略"
+              ],
+              "lineStart": 4152,
+              "lineEnd": 4155,
+              "assetRefs": [],
+              "excerptSha256": "1100c5f7296e355a3ea9c0c17411c0340b1f8613e13c1e10684d4096a1c2657b"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-deployment-context",
+        "moduleId": "deployment-problem",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "补充：本地部署的工程目标与权衡",
+        "markdown": "把教材的结论放回工程语境：**本地部署**指在自有 GPU 上加载并常驻运行模型，对外提供推理服务。它同时受四个因素约束——**显存容量**（能否放下权重、KV 缓存与激活）、**显存带宽**（决定解码速度）、**吞吐与延迟**（服务能力）和**精度**（量化带来的损失）。量化是压缩显存的主要手段，此外教材第 9.4 节还介绍了通过精简结构的模型蒸馏与模型剪枝。选型时不是单纯追求更低比特，而是在这些约束之间取平衡。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-deployment-motivation"
+          ]
+        }
+      },
+      {
+        "id": "tb-quantization-basics",
+        "moduleId": "quantization-fundamentals",
+        "depth": "core",
+        "kind": "definition",
+        "title": "教材：量化基础知识",
+        "markdown": "在神经网络压缩中，量化通常是指从**浮点数到整数的映射过程**，目前较常用的是 **INT8**（8 比特整数量化）。针对神经网络模型，通常有两类数据需要量化：**权重量化**（也称模型参数量化）和**激活（值）量化**，它们原本都以浮点数形式表示与存储。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000260"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "量化基础知识"
+              ],
+              "lineStart": 4156,
+              "lineEnd": 4159,
+              "assetRefs": [],
+              "excerptSha256": "87d57c10f7cb740fcdb8efe5523f52c8080d489d42662d1c6f1f98d3cca50350"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-quantization-math",
+        "moduleId": "quantization-fundamentals",
+        "depth": "core",
+        "kind": "formula",
+        "title": "教材：量化的数学表述",
+        "markdown": "量化的过程可表示为一个函数，把连续输入映射到离散输出集合，并伴随四舍五入或截断等近似操作：\n\n$$x_q = R(x / S) - Z$$\n\n其中 $S$ 是**缩放因子**，用于确定裁剪范围；$Z$ 是**零点因子**，用于确定对称或非对称量化；$R(\\cdot)$ 表示把缩放后的浮点值映射为近似整数的取整操作。裁剪范围对量化性能影响很大，通常需要根据实际数据分布进行校准，可通过静态（离线）或动态（运行时）方式完成。\n\n反量化（Dequantization）是上述变换的逆过程，先从量化值恢复原始值，先加上零点因子再乘以缩放因子：\n\n$$\\tilde{x} = S \\cdot (x_q + Z)$$\n\n量化误差定义为原始值 $x$ 与恢复值 $\\tilde{x}$ 之间的数值差异：$\\Delta = \\lVert x - \\tilde{x} \\rVert_2^2$。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000261"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "量化的数学表述"
+              ],
+              "lineStart": 4160,
+              "lineEnd": 4177,
+              "assetRefs": [],
+              "excerptSha256": "9c7ca3690058b89a7fae83ecef4c9e60c30fdcbb2d3f7b03966792e58e16a4de"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-quantization-math-intuition",
+        "moduleId": "quantization-fundamentals",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "补充：理解缩放因子与零点因子",
+        "markdown": "可以把 $S$ 理解成“每一格代表多少数值”，把 $Z$ 理解成“整数零点落在输入区间的哪个位置”。$S$ 越小，单格分辨率越高，但能覆盖的范围越窄；$S$ 越大，能覆盖更宽的数值，但量化台阶更粗、误差更大。当 $Z \\neq 0$ 时，整数区间里的 0 对应到输入值 $S \\cdot Z$，这正是非对称量化能把有限整数区间更贴合地铺在实际数据分布上的原因。校准的目的就是依据数据分布挑出合适的裁剪范围，再据它算出 $S$ 和 $Z$。\n\n**符号约定提醒**：本书公式采用**减偏移**约定 $x_q = R(x/S) - Z$、$\\tilde{x} = S \\cdot (x_q + Z)$；而书中 PyTorch 代码采用**加偏移**约定 $x_q = R(x/S) + z$、$\\tilde{x} = S \\cdot (x_q - z)$，两者满足 $Z = -z$。不要把这两个约定的符号同号混用。标准“加法 zero point”是实数 0 的量化值，属于加偏移 $z$，不能与本书的减偏移 $Z$ 混为一谈。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-quantization-math"
+          ]
+        }
+      },
+      {
+        "id": "tb-quantization-strategies",
+        "moduleId": "quantization-taxonomy",
+        "depth": "core",
+        "kind": "comparison",
+        "title": "教材：量化的策略分类",
+        "markdown": "基于量化函数，教材给出三类常见分类与实现策略：\n\n- **均匀量化与非均匀量化**：按量化值之间的间距是否均匀划分。均匀量化的量化值间距均匀分布，因简单高效而被广泛使用；非均匀量化的量化值不一定均匀，可按输入数据分布调整。\n- **对称量化与非对称量化**：按零点因子 $Z$ 是否为零划分。对称量化 $Z = 0$，要求原始输入中的零点映射后仍对应整数区间的零点；非对称量化 $Z \\neq 0$，整数区间的零点对应输入值 $S \\cdot Z$。以 8 比特为例，有符号整数范围 $[-128, 127]$ 适用于大致分布在零点两侧的数据，无符号整数 $[0, 255]$ 适用于基本分布在零点一侧的数据。\n- **量化粒度的选择**：每个张量只定义一组量化参数称为按张量量化；为权重矩阵的列（通道）分别设置参数称为按通道量化；把通道再细分为组则是按组量化。从按张量到按组，粒度越来越小，精度通常更高，但引入更多量化参数、带来额外计算开销；按张量粒度粗、误差可能更大，但硬件实现更简单。实践中应选择能平衡精度与开销的粒度。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000262"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "量化的策略"
+              ],
+              "lineStart": 4178,
+              "lineEnd": 4194,
+              "assetRefs": [
+                "parts/part-0003/images/e869670b9e120749dfb5c4ab53091d04cec699593a5e62bb188a52576029668e.jpg",
+                "parts/part-0003/images/3d84a4ff774d53385928b446a1bf6c1b4e5e8391c676488f1427eba3f590d6a7.jpg"
+              ],
+              "excerptSha256": "e596fca5b96b572500c803a3e90fc33f7b45d0fb8282bf47cc72b3329b399022"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-strategy-comparison",
+        "moduleId": "quantization-taxonomy",
+        "depth": "support",
+        "kind": "comparison",
+        "title": "补充：量化策略的取舍对照",
+        "markdown": "把教材的分类整理成同一组比较维度，便于选型：\n\n| 分类 | 关键区别 | 主要取舍 |\n|---|---|---|\n| 均匀 / 非均匀 | 量化值间距是否均匀 | 均匀简单高效、最常用；非均匀更贴合分布但实现更复杂 |\n| 对称 / 非对称 | 零点 $Z$ 是否为 0 | 对称实现简单但可能浪费整数区间；非对称覆盖更贴合数据、误差更小 |\n| 按张量 / 按通道 / 按组 | 一组量化参数覆盖多大数据 | 粒度越细精度越高，但参数量与计算开销越大 |\n\n选择顺序通常是先确定对称性与裁剪范围，再决定粒度，最后结合硬件是否支持对应的量化内核。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-quantization-strategies"
+          ]
+        }
+      },
+      {
+        "id": "tb-quantization-example",
+        "moduleId": "quantization-taxonomy",
+        "depth": "support",
+        "kind": "worked-example",
+        "title": "教材：量化方法示例",
+        "markdown": "以下数值为**原开放稿记载**，存在数值/符号不一致，仅作原文记录，**不能用作复现验收数值**；按统一约定的独立复算见紧随其后的模型补充块。\n\n原开放稿以输入 $X = [[1.2, 2.4, 3.6], [11.2, 12.4, 13.6]]$、量化到整数范围 $[-128, 127]$ 为例，记载为：\n\n- **非对称均匀量化**：令 $1.2 \\to -128$、$13.6 \\to 127$，记载 $S \\approx 0.0486$、$Z = -152$，量化结果 $x_q = [[-127, -103, -78], [78, 103, 127]]$，反量化约为 $[[1.2157, 2.3827, 3.5984], [11.1843, 12.4000, 13.5671]]$。\n- **对称均匀量化**：要求 $Z = 0$ 并覆盖 $[-13.6, 13.6]$，记载 $S \\approx 0.1067$，量化结果 $[[11, 22, 34], [105, 116, 127]]$，反量化约为 $[[1.1733, 2.3467, 3.6267], [11.2000, 12.3733, 13.5467]]$。\n\n原稿据此比较对称与非对称的覆盖范围，并指出对称量化在 $[-13.6, 1.2)$ 内没有真实数据、造成整数表示浪费；这些定性判断可参考，但上述具体数字不要当作可复现的正确结果（尤其记载的 $Z = -152$ 与所给量化/还原数字不自洽）。教材还给出 `quantize_func` 与 `dequantize_func` 的 PyTorch 代码，采用加偏移形式 `(x.div(scales) + zero_point).round()` 与 `scales * (x_q - zero_point)`。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000263"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "量化方法示例与实践"
+              ],
+              "lineStart": 4195,
+              "lineEnd": 4261,
+              "assetRefs": [],
+              "excerptSha256": "42dacc12d00851c13e84ed8cf99097d729fe801c6e04f4b9a765e53a3faa8c91"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-quantization-recalculation",
+        "moduleId": "quantization-taxonomy",
+        "depth": "support",
+        "kind": "worked-example",
+        "title": "补充：按统一约定独立复算（勘误）",
+        "markdown": "以下为**模型补充**（核对日期 2026-11-23）按统一约定的独立复算，**不是原开放稿的原始数字**。取 $X = [1.2, 2.4, 3.6, 11.2, 12.4, 13.6]$，整数范围 $[-128, 127]$，采用本书**减偏移**约定 $x_q = R(x/S) - Z$、$\\tilde{x} = S \\cdot (x_q + Z)$。\n\n**非对称**：$S = (13.6 - 1.2) / 255 = 0.04862745098$，减偏移 $Z = 153$（等价加偏移 $z = -153$）。量化得 $q = [-128, -104, -79, 77, 102, 127]$，还原约为 $[1.215686, 2.382745, 3.598431, 11.184314, 12.4, 13.615686]$。偏移取整后两端点不必精确等于原值，因此不能说“精确映射每个端点”。\n\n**对称参考**：采用有效整数区间 $[-127, 127]$，$S = 13.6 / 127 = 0.10708661417$，$z = Z = 0$，量化得 $q = [11, 22, 34, 105, 116, 127]$，还原约为 $[1.177953, 2.355906, 3.640945, 11.244094, 12.422047, 13.6]$。这是**统一约定下的模型复算**，不代表作者原表。\n\n需要说明：上面只覆盖观测区间的仿射偏移 $Z = 153$（或 $z = -153$）可能超出编码区间，它只是**算术校准常数**，不是要求落在 int8 范围内的 zero point；若后端要求 zero_point 本身落在 $[-128, 127]$ 且实数 0 可精确表示，应把标定区间扩展到包含 0 再重算，不要把 $-153$ 直接传给这类后端。\n\n“误差更大/更小”的结论仅限本组数据，不承诺对所有数据分布都成立。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-quantization-example"
+          ]
+        }
+      },
+      {
+        "id": "model-quantization-example-walkthrough",
+        "moduleId": "quantization-taxonomy",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "补充：示例中的参数是如何算出的",
+        "markdown": "两个示例的量化参数并非随手给出。给定裁剪区间 $[\\alpha, \\beta]$ 与整数区间 $[\\alpha_q, \\beta_q]$，缩放因子与**加偏移**零点分别为\n\n$$S = \\frac{\\beta - \\alpha}{\\beta_q - \\alpha_q}, \\quad z = \\left\\lfloor \\frac{\\beta \\alpha_q - \\alpha \\beta_q}{\\beta - \\alpha} \\right\\rceil$$\n\n这里的 $z$ 是“加偏移”约定 $x_q = R(x/S) + z$、$\\tilde{x} = S \\cdot (x_q - z)$ 中的偏移参数；它与本书减偏移约定 $x_q = R(x/S) - Z$ 整体取反，即 $Z = -z$。上文复算中 $z = -153$ 对应 $Z = 153$，符号相反、不要混用。\n\n非对称量化把 $[1.2, 13.6]$ 映射到 $[-128, 127]$ 附近，覆盖较紧、误差较小；对称量化强制 $z = Z = 0$，只能把整数区间对称铺成 $[-13.6, 13.6]$，负半区间没有真实数据可用，等效分辨率被摊薄，于是本组数据的反量化误差更大（该比较限本组数据，不承诺对所有分布成立）。这也解释了教材代码里 $z$ 用整数、$S$ 用浮点、量化后 `clamp` 到整数区间的原因。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-quantization-example"
+          ]
+        }
+      },
+      {
+        "id": "tb-ptq-overview",
+        "moduleId": "post-training-quantization",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "教材：训练后量化方法总览",
+        "markdown": "模型量化方法通常分为两大类：**量化感知训练（QAT）**需要更新权重来完成量化，**训练后量化（PTQ）**则无需更新模型权重。为大语言模型设计或选择量化方法时需侧重两个因素：其一，大语言模型由大规模参数组成，要考虑量化所需花费的**计算开销**，PTQ 算力开销更小、实践应用更广；其二，大语言模型具有不同的**数值分布特征**（如激活值中存在较大数值），使低比特量化变得非常困难，尤其是激活值。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000264"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "大模型训练后量化方法"
+              ],
+              "lineStart": 4262,
+              "lineEnd": 4265,
+              "assetRefs": [],
+              "excerptSha256": "a174081b756330d03d728954346ff12cd7ccfb4f88ae97c8b04a9f08c73b6154"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-weight-quantization",
+        "moduleId": "post-training-quantization",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材：权重量化（GPTQ 与 AWQ）",
+        "markdown": "主流的权重量化多基于逐层量化，通过最小化逐层的重构损失来优化量化权重。按**行向量约定**设输入 $X \\in \\mathbb{R}^{T \\times H}$、原始权重 $W \\in \\mathbb{R}^{H \\times O}$。**模型数学澄清**：教材原式写作 $\\arg\\min_{\\widehat{W}} \\lVert XW - \\widehat{X}W \\rVert_2^2$，其中优化变量 $\\widehat{W}$ 并未出现在被优化式中，属于符号笔误，不能当作可用的优化目标；权重量化的正确目标应为\n\n$$\\arg\\min_{\\widehat{W}} \\lVert XW - X\\widehat{W} \\rVert_F^2$$\n\n只有当输入 $X$ 也被量化时，重构项才写成 $\\widehat{X}\\widehat{W}$。\n\n**GPTQ** 在逐层量化基础上，把权重矩阵按列维度分组（例如 128 列一组），组内逐列量化；每列参数量化后适当调整组内其他未量化参数，以弥补当前量化造成的精度损失，并采用延迟批次更新、Cholesky 重构等方法加速，可在 3 或 4 比特下有效量化大语言模型。\n\n**AWQ** 发现逐层和逐组量化中，对性能重要的权重只占全部参数的 0.1%∼1%，且应对应较大激活值维度的关键权重；为此引入激活感知缩放。统一记对角缩放 $D = \\mathrm{diag}(s) \\in \\mathbb{R}^{H \\times H}$，令 $X' = X D^{-1}$、$W' = D W$，未量化时 $X' W' = X D^{-1} D W = XW$；量化重构目标写作 $\\lVert (X D^{-1})\\, Q(D W) - XW \\rVert_F^2$，其中 $Q(\\cdot)$ 为量化函数。这样行向量乘列向量的维度保持一致，用缩放因子 $s$ 更有针对性地保护关键权重维度。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000265"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "权重量化"
+              ],
+              "lineStart": 4266,
+              "lineEnd": 4273,
+              "assetRefs": [],
+              "excerptSha256": "60c088d5dceeb623fff3350e2184b801d70c0057c67c399a813e24327e8fc9fe"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-weight-quantization-clarification",
+        "moduleId": "post-training-quantization",
+        "depth": "support",
+        "kind": "note",
+        "title": "补充：行向量约定下的重构目标与缩放",
+        "markdown": "本块为**模型数学澄清**，用于把教材权重量化目标写成维度自洽、优化变量确实出现在被优化式中的形式。按行向量约定，输入 $X \\in \\mathbb{R}^{T \\times H}$、权重 $W \\in \\mathbb{R}^{H \\times O}$，量化权重 $\\widehat{W}$ 的重构目标为 $\\lVert XW - X\\widehat{W} \\rVert_F^2$；教材原式中的 $\\widehat{X}W$ 只有在输入也一并量化时才出现，且应写成 $\\widehat{X}\\widehat{W}$。AWQ 的缩放统一记 $D = \\mathrm{diag}(s) \\in \\mathbb{R}^{H \\times H}$，令 $X' = X D^{-1}$、$W' = D W$，未量化时 $X' W' = X D^{-1} D W = XW$，量化重构为 $\\lVert (X D^{-1})\\, Q(D W) - XW \\rVert_F^2$；这样 $X D^{-1}$（$T \\times H$）与 $D W$（$H \\times O$）维度自洽，不要把缩放写成左乘 $D^{-1} X$ 或右乘 $W D$ 的混排形式。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-weight-quantization"
+          ]
+        }
+      },
+      {
+        "id": "model-weight-quantization-summary",
+        "moduleId": "post-training-quantization",
+        "depth": "support",
+        "kind": "comparison",
+        "title": "补充：GPTQ 与 AWQ 的差异",
+        "markdown": "两种权重量化方法的共同点是都优化逐层重构损失、都只需权重即可完成（推理时权重反量化后参与计算）。差异在于“在哪儿补偿误差”：\n\n- **GPTQ** 沿权重矩阵的列分组、逐列量化，并在量完一列后回改同组其他列，属于**结构内的误差再分配**，靠更精细的更新顺序与数值技巧（延迟批次更新、Cholesky 重构）降低损失。\n- **AWQ** 先识别出与大幅激活相关的重要权重，再用逐通道缩放把量化难度向重要通道倾斜，属于**按重要性加权保护**。\n\n要压低到 4 比特甚至更低、且对精度敏感时，可优先考虑这类带误差补偿的方法，再用小样本评测确认。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-weight-quantization"
+          ]
+        }
+      },
+      {
+        "id": "tb-weight-activation-quantization",
+        "moduleId": "post-training-quantization",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材：权重与激活值联合量化",
+        "markdown": "同时量化权重与激活值时，教材介绍三类技术：\n\n- **细粒度量化**：权重从按张量改为按通道、激活从按张量改为按词元使用一套量化参数。ZeroQuant 采用带动态校准的词元级量化压缩激活值，对更易量化的权重用分组量化，常用分组大小 128。\n- **混合精度分解（LLM.int8()）**：参数规模超过阈值（如 6.7B）后，激活值会出现异常的超大数值，即**异常值涌现**，且集中在 Transformer 层某些特定特征维度。做法是把异常值维度与正常维度分开计算：非异常值维度把激活和权重分别量化到 INT8（$127 \\cdot \\mathrm{diag}(s_X)^{-1} \\cdot X^{F_{16}} = X^{I_8}$，$127 \\cdot W^{F_{16}} \\cdot \\mathrm{diag}(s_W)^{-1} = W^{I_8}$），做 8 比特整数乘法得到 $O^{I_{32}}$，再反量化回 FP16；异常值维度直接用 FP16 乘法，两部分结果相加。\n- **量化难度平衡（SmoothQuant）**：激活值通常比权重更难量化，SmoothQuant 用等价变换 $Y = (X \\cdot \\mathrm{diag}(s)^{-1}) \\cdot (\\mathrm{diag}(s) \\cdot W)$ 把量化难度从激活值迁移到权重，其中 $s_j = \\max(x_j)^{\\alpha} / \\max(w_j)^{1-\\alpha}$，$\\alpha = 0.5$ 时 $s_j = \\sqrt{\\max(x_j)/\\max(w_j)}$。变换后激活的异常值维度被明显缓解。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000266"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "权重和激活值量化"
+              ],
+              "lineStart": 4274,
+              "lineEnd": 4323,
+              "assetRefs": [
+                "parts/part-0003/images/20aea294584c7d60925da006b0d35b4acb2432b015213b7431980c4812019f16.jpg",
+                "parts/part-0003/images/7da102ddb68ebe63cd1a196b1bafa621aa778aed1536d2e5e83640aea142ae94.jpg",
+                "parts/part-0003/images/bff8745f629c503c0c4d38614c578850a752038b41672aea68e102d7e9174897.jpg"
+              ],
+              "excerptSha256": "fb83b9a36dd5cfcc00c5c15196a623e5999d05d3bd80aa4a7651bd654f845b6f"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-outlier-explanation",
+        "moduleId": "post-training-quantization",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "补充：为什么激活值更难量化",
+        "markdown": "权重分布通常比较稳定、近似对称，而激活值随输入变化，且在大模型中会出现少数维度数值特别大的异常值。若用同一套量化参数覆盖所有维度，为了让异常值不被截断，$S$ 会被拉大，导致绝大多数正常数值只剩很粗的量化台阶，误差随之上升。这就是“激活比权重更难量化”的根源。教材给的三种处理思路正好对应三种对策：**混合精度分解**把异常维度单独用 FP16 算；**细粒度量化**按词元/通道缩小每组范围；**量化难度平衡**用缩放把难点平摊到权重。\n\n**LLM.int8() 非异常分支的尺度与量纲（模型补充）**：设激活 $X \\in \\mathbb{R}^{T \\times H}$、权重 $W \\in \\mathbb{R}^{H \\times O}$。$s_X \\in \\mathbb{R}^{T}$ 是激活**每一行**的最大绝对值，$s_W \\in \\mathbb{R}^{O}$ 是权重**每一列**的最大绝对值；把二者量化到 INT8 后做整数矩阵乘得 $O_{int} = X_{int} W_{int}$，反量化近似为 $O \\approx O_{int} \\odot \\mathrm{outer}(s_X, s_W) / 127^2$（$\\odot$ 为逐元素乘，$\\mathrm{outer}$ 为外积）。异常值通道另用 FP16 计算并把结果加上。上述 $\\max$ 均指**绝对值**标定；若某行或某列全为 0 使尺度为 0，需做除零保护（如设一个极小正数下限）。SmoothQuant 的 $X\\,D^{-1}$ 与 $D\\,W$（$D = \\mathrm{diag}(s)$）配对本来就正确，不要反转。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-weight-activation-quantization"
+          ]
+        }
+      },
+      {
+        "id": "tb-other-quantization",
+        "moduleId": "post-training-quantization",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "教材：微调增强量化与量化感知训练",
+        "markdown": "除训练后量化外，教材还介绍两类方法：\n\n- **高效微调增强量化**：直接做低比特（如 INT4）量化常导致性能严重下降。QLoRA 在量化模型中引入额外的小型可调适配器，并用 16 比特精度训练来补偿量化损失，结合了 LoRA 的轻量化与量化的压缩能力，实验表明 4 比特量化模型能较好保留 16 比特模型的微调性能。\n- **面向大语言模型的量化感知训练**：QAT 需要额外的全参数学习、计算开销较大，目前研究关注还不多。已有工作用教师模型生成的文本及其预测分布来蒸馏小模型，以压缩权重、激活值和键值缓存；在 LLaMA 上，权重和键值缓存的 4 比特量化效果不错，但 4 比特激活值的量化效果仍需提升。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000267"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "其他量化方法"
+              ],
+              "lineStart": 4324,
+              "lineEnd": 4331,
+              "assetRefs": [],
+              "excerptSha256": "70e1af61174b4f26edd12baf422e91b28a9bdb689b7d9106950d5c736d66405b"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-yulan-practice",
+        "moduleId": "local-deployment-toolchain",
+        "depth": "core",
+        "kind": "procedure",
+        "title": "教材：基于开源代码库的量化实践",
+        "markdown": "教材以 YuLan 模型为例，介绍 bitsandbytes 和 GPTQ-for-LLaMA 两个开源量化库：\n\n- **bitsandbytes** 基于 LLM.int8() 与 8 比特优化器开发，专注 INT8 量化，提供 8 比特矩阵乘与 8 比特优化器支持；还支持 4 比特权重量化与混合精度分解，包括 NF4（4-bit NormalFloat）和 FP4 数据类型，可加速解码并支持基于 QLoRA 的轻量化微调。它已集成进 Hugging Face，可在加载模型时用 `load_in_8bit`、`load_in_4bit` 直接量化权重。\n- **GPTQ-for-LLaMA** 基于 GPTQ 算法，专门量化 LLaMA 模型，可对 7B、13B、33B 的 LLaMA 做 4 比特权重量化。使用它完成 LLaMA(7B) 的解码实验只需要单张 RTX3090(24G)，能有效降低显存需求。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000268"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "基于开源代码库的YuLan模型量化实践"
+              ],
+              "lineStart": 4332,
+              "lineEnd": 4363,
+              "assetRefs": [],
+              "excerptSha256": "3e514fbedd82d2a6a3e008daa066cf2a076171b16096b013de7a0f7c4cfb94e5"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-toolchain-procedure",
+        "moduleId": "local-deployment-toolchain",
+        "depth": "support",
+        "kind": "procedure",
+        "title": "补充：完整的本地部署与量化流程（工程补充）",
+        "markdown": "以下内容为**模型工程补充**（核对日期 2026-11-23）：教材 9.3 只给出量化理论与开源库示例，下面的现代工具用法与命令不属于 2024 年教材原文，需在匹配依赖的 Linux + NVIDIA GPU 环境中验证。模型权重下载、真实吞吐与显存占用都必须在对应硬件上实际执行，本节不声称已在此环境加载或运行任何模型。\n\n**1. 用 vLLM 提供 OpenAI 兼容服务。** 旧的 `python -m vllm.entrypoints.api_server` 入口面向通用生成服务，不能据此声称提供 OpenAI 兼容的 chat 接口。现代做法是用 `vllm serve` 并显式指定服务别名：\n\n```shell\nvllm serve <模型名> --host 127.0.0.1 --port 8001 --dtype auto --served-model-name course-llm\n```\n\n端口用 8001 以避开课程系统常用的 8000。启动后按 OpenAI 兼容格式请求 `/v1/chat/completions`，`model` 必须与 `--served-model-name` 一致：\n\n```shell\ncurl -X POST http://127.0.0.1:8001/v1/chat/completions -H \"Content-Type: application/json\" -d '{\"model\": \"course-llm\", \"messages\": [{\"role\": \"user\", \"content\": \"你好\"}]}'\n```\n\nPython 侧可用 `requests.post(\"http://127.0.0.1:8001/v1/chat/completions\", json={\"model\": \"course-llm\", \"messages\": [...]})`。该路线是匹配依赖的 Linux/NVIDIA GPU 示例，不代表 macOS 原生可运行 CUDA；模型下载与真实吞吐需用户在对应硬件上执行。\n\n**2. 4 比特加载改用 `BitsAndBytesConfig`。** 不再使用已废弃的顶层 `load_in_4bit` 参数，而是构造量化配置并作为 `quantization_config` 传入：\n\n```python\nimport torch\nfrom transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig\n\nname = \"yulan-team/YuLan-Chat-2-13b-fp16\"\nbnb_config = BitsAndBytesConfig(\n    load_in_4bit=True,\n    bnb_4bit_compute_dtype=torch.float16,\n)\ntokenizer = AutoTokenizer.from_pretrained(name)\nmodel = AutoModelForCausalLM.from_pretrained(\n    name,\n    device_map=\"auto\",\n    quantization_config=bnb_config,\n)\n```\n\n`from_pretrained` 会下载权重；`BitsAndBytesConfig` 依赖 bitsandbytes 与可用的 NVIDIA GPU/CUDA 后端，能否跑通还取决于显存与本机驱动，本节不声称已实际加载 13B 模型。\n\n**3. 分清“加载已量化权重”和“新做 GPTQ 校准”。** 若 checkpoint 已是 GPTQ 量化产物，通常直接读取其自带的 `quantization_config` 加载，无需重新校准：\n\n```python\nfrom transformers import AutoModelForCausalLM\n\nname = \"<已有的-gptq-量化-checkpoint>\"\nmodel = AutoModelForCausalLM.from_pretrained(name, device_map=\"auto\")\n```\n\n只有从原始浮点权重**新做 GPTQ 校准**时，才需要准备 tokenizer、校准数据集以及相应的 GPTQModel / Optimum 后端，再配置 `GPTQConfig(bits=4, dataset=..., tokenizer=...)`；这条路线依赖额外后端与校准数据，不能与“加载已有量化权重”混为一谈。\n\n**4. 工程信息性质。** 以上命令与依赖说明均为模型补充（核对日期 2026-11-23），教材原文只讨论量化方法与开源库原理；教材中 $x_q = R(x/S) - Z$ 及 $x_q = 0$ 对应输入 $S \\cdot Z$ 的符号约定保持不变。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-yulan-practice"
+          ]
+        }
+      },
+      {
+        "id": "tb-empirical-conclusions",
+        "moduleId": "evidence-and-practice",
+        "depth": "core",
+        "kind": "summary",
+        "title": "教材：经验性分析与研究结论",
+        "markdown": "模型量化已成为提升大模型部署效率的重要途径，能显著减少显存占用与解码延迟。教材汇总的经验结论可概括为三点：\n\n- **INT8 权重量化通常对大模型性能影响较小**；更低精度（INT4/INT3）的效果取决于具体方法（如 AWQ 的激活感知缩放）。低比特权重量化对大模型的影响通常小于小模型，因此在相同显存开销下，**优先选参数量更大、精度更低的模型**往往更好——4 比特的 60GB 模型常优于 8 比特的 30GB 模型，且上下文学习、复杂推理与指令跟随受影响很小。\n- **激活值相对权重更难量化**：规模超过阈值后激活出现较大异常值，需用混合精度分解、细粒度量化或困难值迁移来缓解；小模型激活范围较标准、影响较小，但低精度激活量化仍是研究难点。\n- **轻量化微调可补偿量化损失**：超低比特（如 2 比特）掉点可用 LoRA 等补偿，65B 模型 2 比特经微调可接近 13B 的 16 比特精度；QLoRA 用 NF4、双重量化和分页优化器，4 比特下微调效果接近 16 比特全参或 LoRA 微调。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000269"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "经验性分析与相关结论"
+              ],
+              "lineStart": 4364,
+              "lineEnd": 4367,
+              "assetRefs": [],
+              "excerptSha256": "c07b9019b0b7086bd2d13836a7beacaa71b423e9aa9810d89af30e7ec3baa353"
+            },
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000270"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "现有研究结论"
+              ],
+              "lineStart": 4368,
+              "lineEnd": 4379,
+              "assetRefs": [],
+              "excerptSha256": "9fa450f1d12489a331545ed77e714275f305654920f167e893c662cb7af2d07f"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-decision-guidance",
+        "moduleId": "evidence-and-practice",
+        "depth": "support",
+        "kind": "comparison",
+        "title": "补充：面向显存预算的选型建议",
+        "markdown": "把教材结论转成可操作的选型规则：\n\n- 显存充足、精度优先：直接用 FP16/bf16，不必量化。\n- 显存吃紧但仍需稳定：用 **INT8** 权重量化，通常影响最小，可直接借 bitsandbytes 的 `load_in_8bit` 快速验证。\n- 显存极限：用 **INT4** 权重量化（GPTQ、AWQ），并做小样本评测；若掉点明显，用 QLoRA 做轻量微调补偿。\n- 相同显存下若可选更大模型：优先“更大模型 + 更低精度”，而非“更小模型 + 更高精度”。\n- 需要常驻高吞吐服务：在量化权重基础上用 vLLM 部署，并关注张量并行与显存峰值。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-empirical-conclusions"
+          ]
+        }
+      },
+      {
+        "id": "tb-experimental-analysis",
+        "moduleId": "evidence-and-practice",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "教材：量化实验分析",
+        "markdown": "教材用 bitsandbytes 对指令微调后的 LLaMA（7B 与 13B）做权重量化，在 FLAN-v2、Alpaca-52K、ShareGPT 三套指令微调数据上评测 FP16（未量化）、INT8、INT4 三种精度。定性结论是：8 比特与 4 比特权重量化的结果接近原始 16 比特精度，同时量化压缩显著降低显存开销；显存受限时，优先尝试经过 4 比特权重量化的大语言模型。\n\n本节着重说明量化的精度与显存权衡，不承诺统一的精度下降百分比；实际取舍仍须按具体任务与硬件单独评测。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000271"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "实验性分析"
+              ],
+              "lineStart": 4380,
+              "lineEnd": 4385,
+              "assetRefs": [],
+              "excerptSha256": "98e58229524781e79407566a237e3ce9db5b239026879e82634249f0bcf952f0"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-selection-check",
+        "moduleId": "evidence-and-practice",
+        "depth": "support",
+        "kind": "exercise",
+        "title": "检测：为受限显存做部署选型",
+        "markdown": "**场景练习**：你只有一张 24GB 显卡，需要本地部署一个约 13B 的对话模型并对外提供 API。请回答：\n\n1. 你会先选哪种量化精度与显存策略？依据教材哪条结论？\n2. 若评测发现精度不达标，可以用什么方式补偿？\n\n**部署前检查表**：\n\n- 目标显存是否同时覆盖权重、KV 缓存与激活峰值；\n- 所选量化精度是否经过小样本评测确认可接受；\n- 是否用 `device_map=\"auto\"` 或张量并行适配显存；\n- 服务层是否监控延迟与吞吐；\n- 是否保留了回退到更高精度的方案。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-experimental-analysis",
+            "model-decision-guidance"
+          ]
+        }
+      },
+      {
+        "id": "model-summary-bridge",
+        "moduleId": "evidence-and-practice",
+        "depth": "support",
+        "kind": "summary",
+        "title": "小结与下一点桥接",
+        "markdown": "本点要点：本地部署的瓶颈是显存与解码代价，量化通过缩放因子 $S$ 和零点因子 $Z$ 把浮点映射到整数，再配合对称性、粒度和混合精度等策略把模型压到可部署规模；权重量化（GPTQ、AWQ）、权重与激活联合量化（ZeroQuant、LLM.int8()、SmoothQuant）以及 QLoRA 分别覆盖不同的显存与精度预算。实践中按“显存 → 精度 → 方法 → 工具”的顺序选型，并用 bitsandbytes、GPTQ-for-LLaMA 或 vLLM 落地。下一实训 `lab-r1-distill-deployment` 会把上述策略应用到 DeepSeek-R1-Distill-Qwen-7B 的实际部署中。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "model-selection-check"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "quantization-choice-check",
+        "type": "formative-check",
+        "anchorBlockId": "model-selection-check",
+        "moduleId": "evidence-and-practice",
+        "depth": "support",
+        "outcomeRefs": [
+          "choose-deployment-strategy"
+        ],
+        "learningPurpose": "检验能否按显存预算选择量化精度与部署工具，并说明精度补偿与验证方式。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "tb-experimental-analysis",
+            "model-decision-guidance"
+          ]
+        },
+        "config": {
+          "scenario": "单张 24GB 显卡本地部署约 13B 对话模型并对外提供 API",
+          "options": [
+            "FP16",
+            "INT8",
+            "INT4"
+          ]
+        },
+        "fallback": {
+          "type": "markdown",
+          "mode": "static",
+          "markdown": "请写出你选择的量化精度、部署工具，以及若精度不达标时的补偿方案，并引用教材实验结论作为依据。"
+        }
+      }
+    ]
+  },
+  "subtitle": "第二章 大模型",
+  "clusterId": "foundation-models",
+  "clusterIds": [
+    "foundation-models"
+  ],
+  "role": "branch",
+  "related": [
+    "llm-mainstream-models"
+  ],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000259"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "低资源部署策略"
+      ],
+      "lineStart": 4152,
+      "lineEnd": 4155,
+      "assetRefs": [],
+      "excerptSha256": "1100c5f7296e355a3ea9c0c17411c0340b1f8613e13c1e10684d4096a1c2657b"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000260"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "量化基础知识"
+      ],
+      "lineStart": 4156,
+      "lineEnd": 4159,
+      "assetRefs": [],
+      "excerptSha256": "87d57c10f7cb740fcdb8efe5523f52c8080d489d42662d1c6f1f98d3cca50350"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000261"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "量化的数学表述"
+      ],
+      "lineStart": 4160,
+      "lineEnd": 4177,
+      "assetRefs": [],
+      "excerptSha256": "9c7ca3690058b89a7fae83ecef4c9e60c30fdcbb2d3f7b03966792e58e16a4de"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000262"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "量化的策略"
+      ],
+      "lineStart": 4178,
+      "lineEnd": 4194,
+      "assetRefs": [
+        "parts/part-0003/images/e869670b9e120749dfb5c4ab53091d04cec699593a5e62bb188a52576029668e.jpg",
+        "parts/part-0003/images/3d84a4ff774d53385928b446a1bf6c1b4e5e8391c676488f1427eba3f590d6a7.jpg"
+      ],
+      "excerptSha256": "e596fca5b96b572500c803a3e90fc33f7b45d0fb8282bf47cc72b3329b399022"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000263"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "量化方法示例与实践"
+      ],
+      "lineStart": 4195,
+      "lineEnd": 4261,
+      "assetRefs": [],
+      "excerptSha256": "42dacc12d00851c13e84ed8cf99097d729fe801c6e04f4b9a765e53a3faa8c91"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000264"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "大模型训练后量化方法"
+      ],
+      "lineStart": 4262,
+      "lineEnd": 4265,
+      "assetRefs": [],
+      "excerptSha256": "a174081b756330d03d728954346ff12cd7ccfb4f88ae97c8b04a9f08c73b6154"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000265"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "权重量化"
+      ],
+      "lineStart": 4266,
+      "lineEnd": 4273,
+      "assetRefs": [],
+      "excerptSha256": "60c088d5dceeb623fff3350e2184b801d70c0057c67c399a813e24327e8fc9fe"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000266"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "权重和激活值量化"
+      ],
+      "lineStart": 4274,
+      "lineEnd": 4323,
+      "assetRefs": [
+        "parts/part-0003/images/20aea294584c7d60925da006b0d35b4acb2432b015213b7431980c4812019f16.jpg",
+        "parts/part-0003/images/7da102ddb68ebe63cd1a196b1bafa621aa778aed1536d2e5e83640aea142ae94.jpg",
+        "parts/part-0003/images/bff8745f629c503c0c4d38614c578850a752038b41672aea68e102d7e9174897.jpg"
+      ],
+      "excerptSha256": "fb83b9a36dd5cfcc00c5c15196a623e5999d05d3bd80aa4a7651bd654f845b6f"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000267"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "其他量化方法"
+      ],
+      "lineStart": 4324,
+      "lineEnd": 4331,
+      "assetRefs": [],
+      "excerptSha256": "70e1af61174b4f26edd12baf422e91b28a9bdb689b7d9106950d5c736d66405b"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000268"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "基于开源代码库的YuLan模型量化实践"
+      ],
+      "lineStart": 4332,
+      "lineEnd": 4363,
+      "assetRefs": [],
+      "excerptSha256": "3e514fbedd82d2a6a3e008daa066cf2a076171b16096b013de7a0f7c4cfb94e5"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000269"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "经验性分析与相关结论"
+      ],
+      "lineStart": 4364,
+      "lineEnd": 4367,
+      "assetRefs": [],
+      "excerptSha256": "c07b9019b0b7086bd2d13836a7beacaa71b423e9aa9810d89af30e7ec3baa353"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000270"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "现有研究结论"
+      ],
+      "lineStart": 4368,
+      "lineEnd": 4379,
+      "assetRefs": [],
+      "excerptSha256": "9fa450f1d12489a331545ed77e714275f305654920f167e893c662cb7af2d07f"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000271"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "实验性分析"
+      ],
+      "lineStart": 4380,
+      "lineEnd": 4385,
+      "assetRefs": [],
+      "excerptSha256": "98e58229524781e79407566a237e3ce9db5b239026879e82634249f0bcf952f0"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    2096,
+    2617
+  ],
+  "scale": 0.93
+}

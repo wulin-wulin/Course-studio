@@ -1,0 +1,548 @@
+{
+  "id": "text-generation-decoding",
+  "title": "大模型文本生成原理与解码策略",
+  "shortSummary": "大模型文本生成的解码策略，包括贪心、采样、束搜索及其对生成质量的影响。",
+  "keyTerms": [
+    "解码策略",
+    "贪心搜索",
+    "采样",
+    "束搜索"
+  ],
+  "animationType": "decodingStrategies",
+  "animationSuggestion": "逐步展示每一步的候选词元概率、不同策略的取舍（贪心取最高、束搜索保留多条、温度与 Top-p 改变分布）以及候选序列联合概率的变化，直到生成结束词元，并支持重播与重新生成。",
+  "difficulty": "中等",
+  "importance": 0.8,
+  "prerequisites": [],
+  "origin": "textbook",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "mechanism-comparison-scenario",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "保留教材对自回归解码与各类解码策略的定义、公式和适用边界，围绕“为什么需要解码策略”和“如何按场景选参数”重排讲解，补充直觉、对比表与练习。",
+      "estimatedMinutes": 20,
+      "outcomes": [
+        {
+          "id": "explain-decoding-loop",
+          "text": "解释自回归解码中“建模下一词分布—按策略选词—拼回上下文”的循环及终止条件。"
+        },
+        {
+          "id": "explain-deterministic",
+          "text": "说明贪心搜索与束搜索的选择规则，以及束大小、长度惩罚和重复惩罚的作用。"
+        },
+        {
+          "id": "explain-sampling-control",
+          "text": "说明概率采样及温度、Top-k、Top-p、对比解码如何改变生成的随机性与多样性。"
+        },
+        {
+          "id": "choose-strategy",
+          "text": "针对给定任务场景选择合适的解码策略与参数，并说明取舍理由。"
+        }
+      ],
+      "misconceptions": [
+        "把贪心搜索当成“总是更好”的策略，忽略它在开放式生成中容易陷入局部最优并产生重复。",
+        "认为温度越高生成质量越好，实际上温度过高会让低概率的不相干词元也频繁被选中。",
+        "认为 Top-k 的固定候选数在不同语境下都合适，忽略 Top-p 按累积概率自适应截断的优势。"
+      ],
+      "modules": [
+        {
+          "id": "decode-problem",
+          "title": "解码问题与自回归背景",
+          "role": "concept",
+          "outcomeRefs": [
+            "explain-decoding-loop"
+          ],
+          "order": 0
+        },
+        {
+          "id": "deterministic-decoding",
+          "title": "确定性解码：贪心搜索与束搜索",
+          "role": "mechanism",
+          "outcomeRefs": [
+            "explain-deterministic"
+          ],
+          "order": 1
+        },
+        {
+          "id": "sampling-control",
+          "title": "随机采样与可控性",
+          "role": "mechanism",
+          "outcomeRefs": [
+            "explain-sampling-control"
+          ],
+          "order": 2
+        },
+        {
+          "id": "practical-settings",
+          "title": "实际部署中的解码配置",
+          "role": "application",
+          "outcomeRefs": [
+            "explain-deterministic",
+            "explain-sampling-control",
+            "choose-strategy"
+          ],
+          "order": 3
+        },
+        {
+          "id": "mastery-check",
+          "title": "综合应用与自检",
+          "role": "check",
+          "outcomeRefs": [
+            "choose-strategy"
+          ],
+          "order": 4
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-decoding-loop",
+          "explain-deterministic",
+          "explain-sampling-control",
+          "choose-strategy"
+        ],
+        "method": "完成场景化选型练习并说明所依据的解码机制。",
+        "successCriteria": [
+          "能为至少三种任务场景选出策略并给出参数理由",
+          "能区分贪心、束搜索与采样在多样性和局部最优上的差异"
+        ],
+        "exerciseBlockId": "model-mastery-check",
+        "summaryBlockId": "model-summary",
+        "nextPointId": "lab-aigc-text-generation"
+      }
+    },
+    "blocks": [
+      {
+        "id": "textbook-decode-problem",
+        "moduleId": "decode-problem",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材：文本生成与解码",
+        "markdown": "完成训练后，大语言模型即可部署到真实场景中使用，并通过文本生成的方式工作。在自回归架构中，模型针对输入内容（提示文本）逐个词元地生成输出文本，这一过程一般称为解码。由于生成本质上是一个概率采样过程，仅有模型给出的概率分布还不够，还需要合适的解码策略才能生成符合需求的内容，解码策略因此成为大模型使用中的关键环节。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000234"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "解码与部署"
+              ],
+              "lineStart": 3840,
+              "lineEnd": 3843,
+              "assetRefs": [],
+              "excerptSha256": "13d588c84dc548e25bc2797f07e3034948a5a084f13cd1669e90e8cc7a4bcf2d"
+            },
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000235"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "解码策略"
+              ],
+              "lineStart": 3844,
+              "lineEnd": 3847,
+              "assetRefs": [],
+              "excerptSha256": "a180fb6975057bbbb9464b500229adbc928c919e8f91c3332e894fec3f525e75"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-decoding-intuition",
+        "moduleId": "decode-problem",
+        "depth": "support",
+        "kind": "example",
+        "title": "补充直觉：同一个模型，不同的写法",
+        "markdown": "可以把解码想成一位作者写字：模型负责给出“下一个字/词有多可能”，解码策略负责“到底挑哪个”。同一个模型配上不同策略，输出的风格会明显不同——既可能反复而稳妥，也可能发散而有创意。这正是“模型能力”和“生成行为”要分开理解的原因：模型决定概率分布，解码策略决定如何使用这个分布。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-decode-problem"
+          ]
+        }
+      },
+      {
+        "id": "textbook-greedy-sampling",
+        "moduleId": "deterministic-decoding",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材：自回归流程、贪心搜索与概率采样",
+        "markdown": "自回归解码的整体流程是：模型 $\\mathcal{M}$ 每次根据当前上下文词元序列 $\\boldsymbol{u}=[u_1,u_2,\\cdots,u_t]$ 建模下一个词元的概率分布 $P$，再依据解码策略选出下一个词元 $u'$，把 $u'$ 拼接到上下文后重复，直到生成结束词元或达到长度上限。\n\n一种直观的确定性策略是贪心搜索：每个生成步骤都选择当前概率最高的词元，\n\n$$u_i = \\arg\\max_{u} P(u \\mid \\boldsymbol{u}_{<i})$$\n\n例如在“I am sleepy. I start a pot of”之后，贪心搜索会选出当前概率最高的词元。它在机器翻译、文本摘要等高度依赖输入的任务上通常表现不错，但在故事生成、对话等开放式任务中容易因过度关注局部最优而生成不自然、重复的句子。\n\n另一种策略是概率采样：按模型给出的分布采样下一个词元，\n\n$$u_i \\sim P(u \\mid \\boldsymbol{u}_{<i})$$\n\n它为非最高概率的词元（如“water”“tea”）保留了被选中的可能，从而提升生成文本的多样性与随机性。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000236"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "背景"
+              ],
+              "lineStart": 3848,
+              "lineEnd": 3893,
+              "assetRefs": [
+                "parts/part-0003/images/d4ed16c40e67c6585355e6f631462bfed829553d6c97d5da9bf418ca472ef390.jpg",
+                "parts/part-0003/images/6eac2b39e29449b8db6b38485e372a6445ed23913e53e827c1000da1f3c7487f.jpg"
+              ],
+              "excerptSha256": "9971d4a7034e936a13b6d6a5de3bfa1d0bdf36f211708bf819df54ad44d842db"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-greedy-vs-sampling",
+        "moduleId": "deterministic-decoding",
+        "depth": "support",
+        "kind": "comparison",
+        "title": "补充对比：确定性选择与随机采样",
+        "markdown": "| 维度 | 贪心搜索 | 概率采样 |\n|---|---|---|\n| 选词规则 | 每步取概率最高的词元 | 按概率分布抽样 |\n| 结果确定性 | 给定上下文输出固定 | 每次运行可能不同 |\n| 多样性 | 低，易重复 | 高，可发散 |\n| 典型适用 | 翻译、摘要等受输入强约束的任务 | 故事、对话等开放式生成 |\n| 主要风险 | 局部最优、重复 | 可能抽到低概率的不相干词元 |",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-greedy-sampling"
+          ]
+        }
+      },
+      {
+        "id": "textbook-beam-penalty",
+        "moduleId": "deterministic-decoding",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材：束搜索、长度惩罚与重复惩罚",
+        "markdown": "贪心搜索只看当前步骤的最高概率，可能错过“单步不是最高、但整句联合概率更高”的句子。束搜索为此在解码过程中保留前 $B$ 个概率最高的候选序列，并在结束时选取整体概率最高的回复，$B$ 称为束大小。当 $B=1$ 时束搜索退化为贪心搜索。以 $B=2$ 为例，第一步保留概率最高的两个词，第二步在两个上下文下分别扩展、再选出联合概率最高的两个候选，如此反复，最后从生成结束的候选中选出整体概率最高者。实践中束的数量通常设为 3 到 6，过大的束会显著增加开销并可能降低性能。\n\n由于束搜索要比较不同长度候选句子的概率，需要引入长度惩罚（长度归一化）：将句子概率除以其长度的指数幂，避免模型因为“每多生成一个词就乘一个小于 1 的概率”而偏向更短的句子，实践中的指数通常取 0.6 到 0.7。\n\n为缓解贪心搜索的重复问题，还可使用 $n$-元惩罚强制避免生成重复的连续 $n$ 个词元（$n$ 通常取 3 到 5）；更温和的出现惩罚会从已生成词元的 logits 中减去惩罚项，频率惩罚则按词元出现次数乘以惩罚项扣减，惩罚力度随生成次数增大。这些重复惩罚方法对随机采样同样适用。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000237"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "贪心搜索的改进"
+              ],
+              "lineStart": 3894,
+              "lineEnd": 3906,
+              "assetRefs": [
+                "parts/part-0003/images/938919afbea9851244b15c741e8101d905f08b9bb26ee1766bc3a8229de5bf15.jpg"
+              ],
+              "excerptSha256": "d594befed277cee1b9cbb9beddcde1390dd81ae232dd0e64818de4fe3095fe5b"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-beam-walkthrough",
+        "moduleId": "deterministic-decoding",
+        "depth": "support",
+        "kind": "worked-example",
+        "title": "补充算例：束搜索如何保留多条候选",
+        "markdown": "下面是一个示意算例（概率为便于说明而设定）。设束大小 $B=2$，第一步两个候选的累计概率为 A=0.50、B=0.30。第二步分别在 A、B 之后扩展：\n\n- A→A1：$0.50\\times0.60=0.30$\n- A→A2：$0.50\\times0.20=0.10$\n- B→B1：$0.30\\times0.50=0.15$\n- B→B2：$0.30\\times0.40=0.12$\n\n按联合概率保留前两名，得到候选 A1（0.30）与 B1（0.15），其余被淘汰。可以看到，束搜索并非每步只留一条路径，而是用“累计联合概率”在多条候选上并行推进；若不做长度惩罚，较长的候选在连乘中更容易被压低，因此需要按长度归一化后再比较。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-beam-penalty",
+            "textbook-greedy-sampling"
+          ]
+        }
+      },
+      {
+        "id": "textbook-sampling-tuning",
+        "moduleId": "sampling-control",
+        "depth": "core",
+        "kind": "formula",
+        "title": "教材：温度采样、Top-k、Top-p 与对比解码",
+        "markdown": "纯概率采样会在整个词表中选词，可能抽到极低概率的不相干词元。为提升生成质量，需要对采样加以控制。\n\n温度采样通过调整 softmax 的温度系数 $t$ 改变分布形状：\n\n$$P(u_j \\mid \\boldsymbol{u}_{<i}) = \\frac{\\exp(l_j / t)}{\\sum_{j'} \\exp(l_{j'} / t)}$$\n\n其中 $l_j$ 为候选词元的 logit。降低 $t$ 会让分布更集中，提高高概率词元被选中的可能、压低低概率词元；$t=1$ 时退化为标准随机采样；$t$ 趋近 0 时近似贪心搜索；$t$ 趋近无穷大时趋近均匀采样。\n\nTop-$k$ 采样直接剔除概率较低的词元，只从概率最高的前 $k$ 个词元中按原始概率采样。Top-$p$ 采样（核采样）则按概率从高到低累加词元，直到累积概率首次超过阈值 $p$，再只在这个最小集合内采样；它比固定的 $k$ 更能适应不同语境。例如 $p=0.8$ 时，若“coffee”和“water”的累积概率已达 0.681+0.119=0.8，就只在这两个词中采样而不考虑“tea”。\n\n对比解码利用“大模型比小模型更倾向于给重要词元分配高概率”的现象，计算大小模型对数概率分布的差值并归一化后采样，从而放大重要词元的影响力。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000238"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "随机采样的改进策略"
+              ],
+              "lineStart": 3907,
+              "lineEnd": 3927,
+              "assetRefs": [
+                "parts/part-0003/images/6c319b3296d698d875febc10175789d3b640d46f9d79c61e48b00e8b14785e41.jpg"
+              ],
+              "excerptSha256": "42c405b858b35c32cd4c40b7ded79a837b5eafa2cb9a032de333ce0ddf7cddc9"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-sampling-controls",
+        "moduleId": "sampling-control",
+        "depth": "support",
+        "kind": "comparison",
+        "title": "补充对比：四种采样控制手段",
+        "markdown": "| 手段 | 控制对象 | 关键参数与典型取值 | 适用情境 |\n|---|---|---|---|\n| 温度采样 | 分布的整体陡峭程度 | $t$ 约 0.7~1.0 偏稳，更高更发散 | 需要统一调节随机性时 |\n| Top-$k$ 采样 | 候选词数量 | $k$ 常取几十 | 想要简单、固定候选规模时 |\n| Top-$p$ 采样 | 候选集合的累积概率 | $p$ 约 0.8~0.95 | 不同语境自适应截断 |\n| 对比解码 | 大小模型概率差 | 需同时访问大、小模型 | 强调让重要词元更突出 |\n\n这几种手段常常组合使用，例如先按 Top-$p$ 截断再配合温度采样；理解各自控制的对象，才能避免“同时调多个参数却说不清改了哪一步”的情况。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-sampling-tuning"
+          ]
+        }
+      },
+      {
+        "id": "textbook-practice-configs",
+        "moduleId": "practical-settings",
+        "depth": "core",
+        "kind": "table",
+        "title": "教材：代表性模型的解码设置",
+        "markdown": "现有代码库（如 Transformers）与大模型公开 API（如 OpenAI）都集成了多种解码策略，以适应不同任务。几个代表性设置如下：\n\n- T5：默认贪心搜索；在翻译和摘要任务中使用束搜索（束大小 4）结合长度惩罚（惩罚因子 0.6）。\n- GPT-3：所有生成任务都使用束搜索（束大小 4）和长度惩罚（惩罚因子 0.6）。\n- Alpaca：面向开放式生成，使用 Top-$k$ 采样（$k=50$）与 Top-$p$ 采样（$p=0.9$），温度设为 0.7。\n- LLaMA：按任务区分，问答任务使用贪心搜索；代码生成使用温度 0.1（针对 pass@1）与 0.8（针对 pass@100）的采样。\n- OpenAI API：支持贪心（temperature 设为 0）、束搜索（best_of 参数）、温度采样（temperature）、Top-$p$（top_p），并支持出现惩罚与频率惩罚（presence_penalty、frequency_penalty）。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000239"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "实际使用设置"
+              ],
+              "lineStart": 3928,
+              "lineEnd": 3944,
+              "assetRefs": [
+                "parts/part-0003/images/3905b4a053e0650d66c88b91016deb7cd0ecd1d04ddead31e3d8d991f4469285.jpg"
+              ],
+              "excerptSha256": "582935455601c477f9651277088a63a1728620324258c1d8e0565c2c6e8add6b"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-scenario-selector",
+        "moduleId": "practical-settings",
+        "depth": "support",
+        "kind": "application",
+        "title": "补充：按任务场景选择解码方案",
+        "markdown": "把教材里的配置归纳为面向任务的判断顺序：\n\n1. **先判断任务是否受输入强约束**。翻译、摘要等“答案相对唯一”的任务优先确定性策略：贪心搜索或束搜索（束大小 4 左右，配合长度惩罚）。\n2. **再判断是否需要多样性**。故事、对话、文案等开放式任务倾向采样：用 Top-$p$（如 0.9）截断长尾，再用温度（如 0.7）微调随机性。\n3. **最后针对性修补**。若出现重复，加出现/频率惩罚；若总是生成过短，检查长度惩罚；若偶尔冒出离谱词元，收紧 Top-$p$ 或降低温度。\n\n按这个顺序，改动每一步都能对应到明确的机制，而不是盲目调参。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-practice-configs",
+            "textbook-sampling-tuning",
+            "textbook-beam-penalty"
+          ]
+        }
+      },
+      {
+        "id": "model-mastery-check",
+        "moduleId": "mastery-check",
+        "depth": "core",
+        "kind": "exercise",
+        "title": "自检练习：为三个场景选策略",
+        "markdown": "请为下列场景选择解码策略与关键参数，并各写一句理由：\n\n1. 把一篇中文新闻稳定地翻译成英文，希望结果可复现。\n2. 为一个游戏生成多种不同的剧情开头，要求每次都新鲜。\n3. 让模型解释一个概念，既要有一定变化，又不能出现明显跑题的词。\n\n提示：分别从“是否需要确定性”“是否需要多样性”“如何压制低概率噪声”三个角度回答，并指出你会调整温度、Top-$p$、束大小或惩罚项中的哪些。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-practice-configs",
+            "textbook-sampling-tuning",
+            "textbook-beam-penalty",
+            "textbook-greedy-sampling"
+          ]
+        }
+      },
+      {
+        "id": "model-misconceptions",
+        "moduleId": "mastery-check",
+        "depth": "support",
+        "kind": "misconception",
+        "title": "常见误区纠正",
+        "markdown": "- **“贪心搜索一定最好”**：它只保证每步局部最优，开放式生成中常导致重复和不自然，教材明确指出其效果因任务而异。\n- **“温度越高越有创意、也越好”**：温度过高会让分布趋于均匀，低概率的离谱词元也被频繁选中，需要与 Top-$p$ 等截断配合。\n- **“Top-$k$ 的固定 $k$ 到处都适用”**：在“世界最高峰是”这类确定语境中，固定较大的 $k$ 可能引入错误答案；Top-$p$ 按累积概率自适应更稳妥。\n- **“束搜索越大越好”**：束过大显著增加开销，还可能降低性能，教材给出的实际配置多采用较小的束（如束大小 4），实践中常取 3 到 6。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-greedy-sampling",
+            "textbook-beam-penalty",
+            "textbook-sampling-tuning",
+            "textbook-practice-configs"
+          ]
+        }
+      },
+      {
+        "id": "model-summary",
+        "moduleId": "mastery-check",
+        "depth": "core",
+        "kind": "summary",
+        "title": "小结与向后继实训的过渡",
+        "markdown": "解码策略回答的是“给定模型给出的概率分布，如何选出下一个词元”。确定性路线（贪心、束搜索）适合答案相对收敛的任务，束搜索用多条候选和长度惩罚缓解局部最优；随机路线（概率采样及其温度、Top-$k$、Top-$p$、对比解码）通过控制分布形状与候选集合来平衡多样性与质量；重复惩罚则可跨策略使用。实际配置往往是这些手段的组合，具体取值取决于任务对确定性和多样性的需求。下一步的 AIGC 文本生成实训将把这些策略与参数应用到真实创作任务中，检验选型是否合理。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-greedy-sampling",
+            "textbook-beam-penalty",
+            "textbook-sampling-tuning",
+            "textbook-practice-configs"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "decoding-scenario-check",
+        "type": "formative-check",
+        "anchorBlockId": "model-mastery-check",
+        "moduleId": "mastery-check",
+        "depth": "core",
+        "title": "场景选型即时检查",
+        "outcomeRefs": [
+          "choose-strategy"
+        ],
+        "learningPurpose": "检查学习者能否把解码机制映射到任务场景并给出参数理由。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "textbook-practice-configs",
+            "textbook-sampling-tuning",
+            "textbook-beam-penalty"
+          ]
+        },
+        "config": {
+          "attempts": 2,
+          "scenarios": [
+            "新闻翻译（要求可复现）",
+            "游戏剧情开头（要求多样）",
+            "概念解释（有变化但不跑题）"
+          ]
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "请为“新闻翻译”“游戏剧情开头”“概念解释”三个场景分别写出你会采用的解码策略与关键参数，并用一句话说明依据的机制。"
+        }
+      }
+    ]
+  },
+  "subtitle": "第八章 生成式人工智能应用",
+  "clusterId": "generative-ai-applications",
+  "clusterIds": [
+    "generative-ai-applications"
+  ],
+  "role": "branch",
+  "related": [
+    "generative-model-overview",
+    "gan-vae-diffusion"
+  ],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000234"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "解码与部署"
+      ],
+      "lineStart": 3840,
+      "lineEnd": 3843,
+      "assetRefs": [],
+      "excerptSha256": "13d588c84dc548e25bc2797f07e3034948a5a084f13cd1669e90e8cc7a4bcf2d"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000235"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "解码策略"
+      ],
+      "lineStart": 3844,
+      "lineEnd": 3847,
+      "assetRefs": [],
+      "excerptSha256": "a180fb6975057bbbb9464b500229adbc928c919e8f91c3332e894fec3f525e75"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000236"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "背景"
+      ],
+      "lineStart": 3848,
+      "lineEnd": 3893,
+      "assetRefs": [
+        "parts/part-0003/images/d4ed16c40e67c6585355e6f631462bfed829553d6c97d5da9bf418ca472ef390.jpg",
+        "parts/part-0003/images/6eac2b39e29449b8db6b38485e372a6445ed23913e53e827c1000da1f3c7487f.jpg"
+      ],
+      "excerptSha256": "9971d4a7034e936a13b6d6a5de3bfa1d0bdf36f211708bf819df54ad44d842db"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000237"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "贪心搜索的改进"
+      ],
+      "lineStart": 3894,
+      "lineEnd": 3906,
+      "assetRefs": [
+        "parts/part-0003/images/938919afbea9851244b15c741e8101d905f08b9bb26ee1766bc3a8229de5bf15.jpg"
+      ],
+      "excerptSha256": "d594befed277cee1b9cbb9beddcde1390dd81ae232dd0e64818de4fe3095fe5b"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000238"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "随机采样的改进策略"
+      ],
+      "lineStart": 3907,
+      "lineEnd": 3927,
+      "assetRefs": [
+        "parts/part-0003/images/6c319b3296d698d875febc10175789d3b640d46f9d79c61e48b00e8b14785e41.jpg"
+      ],
+      "excerptSha256": "42c405b858b35c32cd4c40b7ded79a837b5eafa2cb9a032de333ce0ddf7cddc9"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000239"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "实际使用设置"
+      ],
+      "lineStart": 3928,
+      "lineEnd": 3944,
+      "assetRefs": [
+        "parts/part-0003/images/3905b4a053e0650d66c88b91016deb7cd0ecd1d04ddead31e3d8d991f4469285.jpg"
+      ],
+      "excerptSha256": "582935455601c477f9651277088a63a1728620324258c1d8e0565c2c6e8add6b"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    2519,
+    1127
+  ],
+  "scale": 0.93
+}

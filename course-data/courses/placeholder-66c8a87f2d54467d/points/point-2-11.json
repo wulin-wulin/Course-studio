@@ -1,0 +1,390 @@
+{
+  "id": "point-2-11",
+  "title": "使用Python实现最邻近分类算法",
+  "shortSummary": "使用 Python 实现 nearest neighbor 分类算法，说明距离度量、邻居选择与投票规则。",
+  "keyTerms": [
+    "nearest neighbor",
+    "Python",
+    "距离度量",
+    "分类算法"
+  ],
+  "animationType": "nearestNeighborClassification",
+  "animationSuggestion": "按样本顺序逐条计算并显示曼哈顿距离，高亮最近邻与最小距离的更新过程，最后展示最近邻标签如何成为预测结果，并提供重播。",
+  "difficulty": "中等",
+  "importance": 0.92,
+  "prerequisites": [
+    "point-2-4"
+  ],
+  "origin": "textbook",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "procedure-implementation",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "保留教材的歌曲示例、曼哈顿距离与取最近邻标签的结论，按“向量化—算距离—选邻居—给预测”的操作顺序重排，并补充一致性检查、k 投票推广和达成练习。",
+      "estimatedMinutes": 16,
+      "outcomes": [
+        {
+          "id": "represent-item-vectors",
+          "text": "把物品特征数据写成 Python 向量字典，并说明为什么要求所有向量按同一特征顺序排列。"
+        },
+        {
+          "id": "compute-distance-neighbor",
+          "text": "用曼哈顿距离函数计算待分类物品与已知样本的距离，并选出距离最近的邻居。"
+        },
+        {
+          "id": "predict-label",
+          "text": "依据最近邻的已知标签给出预测，并区分 k = 1 直接沿用标签与多邻居投票两种规则。"
+        }
+      ],
+      "misconceptions": [
+        "认为最邻近分类需要先训练出参数模型；它其实保存样本、在预测时现算距离。",
+        "把最近邻的标签当成待分类物品自身的属性，忽略预测只是基于相似样本的推断。",
+        "认为特征在向量中的顺序无关紧要；同一位置必须始终对应同一特征，否则距离没有意义。"
+      ],
+      "modules": [
+        {
+          "id": "problem-vectorization",
+          "title": "问题导入与向量化",
+          "role": "setup",
+          "description": "从教材歌曲示例出发，把物品特征整理成等长向量。",
+          "outcomeRefs": [
+            "represent-item-vectors"
+          ],
+          "order": 0
+        },
+        {
+          "id": "distance-metric",
+          "title": "距离度量",
+          "role": "core",
+          "description": "把两件物品的差异量化为曼哈顿距离。",
+          "outcomeRefs": [
+            "compute-distance-neighbor"
+          ],
+          "order": 1
+        },
+        {
+          "id": "neighbor-search",
+          "title": "邻居搜索",
+          "role": "core",
+          "description": "扫描全部样本、排序并取出最近邻。",
+          "outcomeRefs": [
+            "compute-distance-neighbor"
+          ],
+          "order": 2
+        },
+        {
+          "id": "classification-prediction",
+          "title": "分类与预测",
+          "role": "worked-example",
+          "description": "用最近邻的标签给出预测，并推广到 k 个邻居的投票。",
+          "outcomeRefs": [
+            "predict-label"
+          ],
+          "order": 3
+        },
+        {
+          "id": "check-transfer",
+          "title": "达成检查与迁移",
+          "role": "assessment",
+          "description": "手算一次预测并桥接到后续应用场景。",
+          "outcomeRefs": [
+            "represent-item-vectors",
+            "compute-distance-neighbor",
+            "predict-label"
+          ],
+          "order": 4
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "represent-item-vectors",
+          "compute-distance-neighbor",
+          "predict-label"
+        ],
+        "method": "完成手算距离与预测练习，并说明并列距离时的处理规则。",
+        "successCriteria": [
+          "两条曼哈顿距离计算正确",
+          "最近邻与预测标签一致",
+          "能指出距离相等时预测不唯一并给出补充规则"
+        ],
+        "exerciseBlockId": "model-check",
+        "summaryBlockId": "model-summary",
+        "nextPointId": "point-2-12"
+      }
+    },
+    "blocks": [
+      {
+        "id": "textbook-song-vectors",
+        "moduleId": "problem-vectorization",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "教材示例：用特征向量表示歌曲",
+        "markdown": "教材沿用推荐示例，用一组数值特征描述 10 首歌曲，并把每首歌看成一条按固定顺序排列的记录：\n\n| 歌曲 | Piano | Vocals | Driving beat | Blues infl. | Dirty elec. Guitar | Backup vocals |\n|---|---|---|---|---|---|---|\n| Dr. Dog / Fate | 2.5 | 4 | 3.5 | 3 | 5 | 4 |\n| Phoenix / Lisztomania | 2 | 5 | 5 | 3 | 2 | 1 |\n| Lady Gaga / Alejandro | 1 | 5 | 3 | 2 | 1 | 2 |\n\n最初用嵌套字典保存，每首歌都要重复一遍 `piano`、`vocals` 这样的键名，写起来比较繁琐。教材于是把每首歌简化为向量，也就是 Python 中的列表：\n\n```python\nitems = {\"Dr Dog/Fate\": [2.5, 4, 3.5, 3, 5, 4, 1], ...}\n```\n\n用户对歌曲的“喜欢 / 不喜欢”另外保存在嵌套字典里，用 `L` 和 `D` 两个字母表示两类标签，也可以换成 0 和 1。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000020"
+              ],
+              "headingPath": [
+                "分类：特征、标准化、近邻算法与 Python",
+                "使用Python实现最邻近分类算法"
+              ],
+              "lineStart": 765,
+              "lineEnd": 888,
+              "assetRefs": [],
+              "excerptSha256": "81ac005875dc7caea18a7eb8c47f240917a5742e672fd7ecaa88561795c5924a"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-vector-rationale",
+        "moduleId": "problem-vectorization",
+        "depth": "support",
+        "kind": "note",
+        "title": "模型补充：为什么改成向量",
+        "markdown": "线性代数中的向量是有大小和方向的几何对象，支持相加、相减和数乘；在数据挖掘中，一个向量就代表一组特征。做文本挖掘时，向量每个位置可以代表一个特定单词，元素值是该词出现的次数。\n\n对实现最邻近分类来说，向量化的关键收益是**位置对齐**：第 i 个元素在所有样本中都表示同一个特征。只要顺序固定、长度一致，就能写出一个通用的距离函数，不必为每件物品单独处理键名。若不同样本的元素个数不同，或同一位置代表不同特征，后面算出的距离就不可比较。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-song-vectors"
+          ]
+        }
+      },
+      {
+        "id": "textbook-manhattan-vector",
+        "moduleId": "distance-metric",
+        "depth": "core",
+        "kind": "code",
+        "title": "教材的距离实现：曼哈顿距离",
+        "markdown": "对两条等长向量，曼哈顿距离把每个特征位置上的差的绝对值累加起来：\n\n$$d(\\mathbf{a}, \\mathbf{b}) = \\sum_{i=1}^{n} |a_i - b_i|$$\n\n教材据此把原来的距离函数改成按向量下标遍历的版本：\n\n```python\ndef manhattan(vector1, vector2):\n    distance = 0\n    n = len(vector1)\n    for i in range(n):\n        distance += abs(vector1[i] - vector2[i])\n    return distance\n```",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000020"
+              ],
+              "headingPath": [
+                "分类：特征、标准化、近邻算法与 Python",
+                "使用Python实现最邻近分类算法"
+              ],
+              "lineStart": 765,
+              "lineEnd": 888,
+              "assetRefs": [],
+              "excerptSha256": "81ac005875dc7caea18a7eb8c47f240917a5742e672fd7ecaa88561795c5924a"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-distance-checks",
+        "moduleId": "distance-metric",
+        "depth": "support",
+        "kind": "warning",
+        "title": "模型补充：写距离函数前的检查点",
+        "markdown": "- 两条向量长度必须相同，特征顺序必须一致；否则同一个下标会代表不同特征。\n- 距离结果始终非负，只有两条向量完全相同时才为 0。\n- 若不同特征量纲差异很大，应先标准化；否则数值范围大的特征会主导距离。\n- 先用小样本手算一遍，再对照函数输出，能尽早发现漏维或顺序错误。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-manhattan-vector"
+          ]
+        }
+      },
+      {
+        "id": "textbook-nearest-neighbor-fn",
+        "moduleId": "neighbor-search",
+        "depth": "core",
+        "kind": "procedure",
+        "title": "教材的邻居搜索：computeNearestNeighbor",
+        "markdown": "有了距离函数，就可以扫描全部已知物品：对每个其他物品计算它与待分类向量的曼哈顿距离，把 `(距离, 物品名)` 追加到列表，最后按距离升序排序，最近的排在最前面。\n\n```python\ndef computeNearestNeighbor(itemName, itemVector, items):\n    \"\"\"按照距离排序，返回邻近物品列表\"\"\"\n    distances = []\n    for otherItem in items:\n        if otherItem != itemName:\n            distance = manhattan(itemVector, items[otherItem])\n            distances.append((distance, otherItem))\n    distances.sort()\n    return distances\n```\n\n函数返回一个有序列表，`distances[0]` 就是距离最近的物品。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000020"
+              ],
+              "headingPath": [
+                "分类：特征、标准化、近邻算法与 Python",
+                "使用Python实现最邻近分类算法"
+              ],
+              "lineStart": 765,
+              "lineEnd": 888,
+              "assetRefs": [],
+              "excerptSha256": "81ac005875dc7caea18a7eb8c47f240917a5742e672fd7ecaa88561795c5924a"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-cost-and-ties",
+        "moduleId": "neighbor-search",
+        "depth": "advanced",
+        "kind": "note",
+        "title": "模型补充：搜索代价与距离并列",
+        "markdown": "- 每次预测都要与全部 n 个样本、每个 d 维特征比较，单次查询约需 $O(n \\cdot d)$ 次运算，再加排序的 $O(n \\log n)$。\n- 这类方法不在训练阶段拟合参数，而是保存样本、预测时现算，通常被称为惰性学习。\n- 距离完全并列时，元组排序会继续比较物品名，结果虽然稳定，但“最近邻”本身已不唯一；需要时应在业务规则里明确并列取舍。\n- 数据集很小时，特征与样本不足会让最近邻的代表性变差，预测可能不稳定。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-nearest-neighbor-fn"
+          ]
+        }
+      },
+      {
+        "id": "textbook-classify-fn",
+        "moduleId": "classification-prediction",
+        "depth": "core",
+        "kind": "worked-example",
+        "title": "教材的预测函数：classify",
+        "markdown": "预测函数先调用 `computeNearestNeighbor` 找到距离最近的物品，再查用户对这个物品的评价，作为新物品的预测值。\n\n```python\ndef classify(user, itemName, itemVector):\n    distances = computeNearestNeighbor(itemName, itemVector, items)\n    nearest = distances[0][1]\n    rating = users[user][nearest]\n    return rating\n```\n\n教材示例把新歌 `[1, 5, 2.5, 1, 1, 5, 1]` 交给 `classify`：先算出最近邻是 Lady Gaga 的 Alejandro（距离 4.5），又因为 Angelica 喜欢 Alejandro，于是预测她也会喜欢这首新歌，返回 `L`。这正是教材所说的分类器——根据物品特征判断它属于哪个组或类别，并利用一组已经分好类的物品来判断新物品。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000020"
+              ],
+              "headingPath": [
+                "分类：特征、标准化、近邻算法与 Python",
+                "使用Python实现最邻近分类算法"
+              ],
+              "lineStart": 765,
+              "lineEnd": 888,
+              "assetRefs": [],
+              "excerptSha256": "81ac005875dc7caea18a7eb8c47f240917a5742e672fd7ecaa88561795c5924a"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-k-voting",
+        "moduleId": "classification-prediction",
+        "depth": "advanced",
+        "kind": "explanation",
+        "title": "模型补充：从 1 个邻居推广到 k 个邻居投票",
+        "markdown": "教材示例取距离最近的一个邻居，直接沿用它的标签，等价于 $k = 1$ 的最邻近分类。若想要更稳健的预测，可以取前 k 个最近邻，再按它们的标签投票：\n\n- k 通常取奇数，减少平票；\n- 也可以让投票按距离加权，越近的邻居权重越大；\n- $k = 1$ 对噪声和异常样本敏感，k 增大能平滑个别错误，但过大会把远处的样本也拉进决策。\n\n投票规则属于模型对教材示例的推广；在本教材示例中，预测结果来自单个最近邻的标签。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-classify-fn"
+          ]
+        }
+      },
+      {
+        "id": "model-label-semantics",
+        "moduleId": "classification-prediction",
+        "depth": "support",
+        "kind": "application",
+        "title": "模型补充：预测输出是类别而不是连续评分",
+        "markdown": "示例里的 `users` 保存的其实是 `L` / `D` 这样的类别标签，所以 `classify` 返回的是类别而非连续分数。把“最近邻的标签”直接作为预测，正好对应分类任务：待分样本的类别由特征最接近的已知样本决定。\n\n换到推特情感、人脸或运动员项目等场景时，改变的只是特征如何构造、标签如何定义；“向量化—算距离—选最近邻—取标签”的主流程保持不变。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-classify-fn"
+          ]
+        }
+      },
+      {
+        "id": "model-check",
+        "moduleId": "check-transfer",
+        "depth": "core",
+        "kind": "exercise",
+        "title": "模型补充：手算一次最邻近预测",
+        "markdown": "已知两个带标签样本：\n\n- A = `[1, 2, 3]`，标签“喜欢”；\n- B = `[4, 6, 8]`，标签“不喜欢”。\n\n待分类样本 X = `[2, 3, 4]`。\n\n1. 分别计算 X 到 A、B 的曼哈顿距离；\n2. 选出最近邻，并写出预测标签；\n3. 如果两个距离恰好相等，预测还唯一吗？应当如何补充规则？",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-manhattan-vector",
+            "textbook-nearest-neighbor-fn",
+            "textbook-classify-fn"
+          ]
+        }
+      },
+      {
+        "id": "model-summary",
+        "moduleId": "check-transfer",
+        "depth": "support",
+        "kind": "summary",
+        "title": "模型补充：四步实现流程与下一点桥接",
+        "markdown": "把实现过程压缩成可复用的四步检查表：\n\n1. 向量化：所有样本按同一特征顺序写成等长列表；\n2. 算距离：用曼哈顿距离逐维求差的绝对值并累加；\n3. 选邻居：对全部样本按距离排序，取最近的邻居；\n4. 给预测：用最近邻的已知标签作为待分类样本的类别。\n\n这套流程不依赖具体领域。下一知识点“推特情感分类”只是把“歌曲特征”换成“文本特征”，距离、排序和取标签的结构保持不变。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-nearest-neighbor-fn",
+            "textbook-classify-fn"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "nearest-neighbor-check",
+        "type": "formative-check",
+        "anchorBlockId": "model-check",
+        "moduleId": "check-transfer",
+        "depth": "core",
+        "outcomeRefs": [
+          "compute-distance-neighbor",
+          "predict-label"
+        ],
+        "learningPurpose": "检查学习者能否独立完成曼哈顿距离计算、最近邻选择与标签预测，并意识到并列距离需要额外规则。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "textbook-manhattan-vector",
+            "textbook-nearest-neighbor-fn",
+            "textbook-classify-fn"
+          ]
+        },
+        "config": {
+          "attempts": 2
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "参考答案：X 到 A 的距离为 $|2-1| + |3-2| + |4-3| = 3$；X 到 B 的距离为 $|2-4| + |3-6| + |4-8| = 2 + 3 + 4 = 9$。最近邻是 A，因此预测标签为“喜欢”。若两条距离相等，最近邻不唯一，需要预先约定规则，例如固定取样本顺序靠前者、比较次近邻或要求 k 为奇数做投票。"
+        }
+      }
+    ]
+  },
+  "subtitle": "分类：特征、标准化、近邻算法与 Python",
+  "clusterId": "chapter-2",
+  "clusterIds": [
+    "chapter-2"
+  ],
+  "role": "trunk",
+  "related": [],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-22c0afa994c4e0a587f2ff89",
+      "blockIds": [
+        "block-000020"
+      ],
+      "headingPath": [
+        "分类：特征、标准化、近邻算法与 Python",
+        "使用Python实现最邻近分类算法"
+      ],
+      "lineStart": 765,
+      "lineEnd": 888,
+      "assetRefs": [],
+      "excerptSha256": "81ac005875dc7caea18a7eb8c47f240917a5742e672fd7ecaa88561795c5924a"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    2197,
+    2105
+  ],
+  "scale": 1.23
+}

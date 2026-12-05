@@ -1,0 +1,558 @@
+{
+  "id": "llm-tokenization",
+  "title": "Token 与词元化（分词）",
+  "shortSummary": "把文本切分为词元的BPE、WordPiece与Unigram等方法及其在大模型中的作用与选用。",
+  "keyTerms": [
+    "Token",
+    "BPE",
+    "WordPiece",
+    "Unigram",
+    "分词器"
+  ],
+  "animationType": "bpeMerging",
+  "animationSuggestion": "按轮次展示五个单词的词元切分与词表增长，每轮高亮统计出的最频繁词对并动画合并，最后停在目标词表大小，并提供重播。",
+  "difficulty": "中等",
+  "importance": 0.75,
+  "prerequisites": [],
+  "origin": "llm-extension",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "concept-then-comparison-with-procedure",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "保留教材对三种子词分词的术语、机制、示例数值与代表模型，按“为什么需要子词—BPE 迭代合并—另两种方法的选择标准—分词器选用”的顺序重排，并补充直觉、对比表与选用检查清单。",
+      "estimatedMinutes": 22,
+      "outcomes": [
+        {
+          "id": "explain-subword",
+          "text": "说明词元化为何从词级分词转向子词分词，并指出词级与子词各自的代价。"
+        },
+        {
+          "id": "explain-bpe",
+          "text": "按词频统计与合并规则，推演 BPE 的迭代过程与终止条件。"
+        },
+        {
+          "id": "compare-methods",
+          "text": "比较 BPE、WordPiece 与 Unigram 的词表构建方向和选择标准。"
+        },
+        {
+          "id": "evaluate-tokenizer",
+          "text": "用无损重构、压缩率和语料匹配度评估并选用分词器。"
+        }
+      ],
+      "misconceptions": [
+        "把分词当成与模型无关的纯文本清理步骤，忽略分词结果直接决定模型的输入单位与序列长度。",
+        "认为词表越大越好，忽略低频词膨胀、未登录词与压缩率之间的权衡。",
+        "认为三种子词分词只是实现细节不同，忽略它们选择合并或删除词元的标准不同。"
+      ],
+      "modules": [
+        {
+          "id": "why-subword",
+          "title": "从整词到子词：词元化的动机",
+          "role": "motivation",
+          "description": "说明词元化的目标，以及词级与字符级分词在低频词和未登录词上的问题。",
+          "outcomeRefs": [
+            "explain-subword"
+          ],
+          "order": 0
+        },
+        {
+          "id": "bpe-merge",
+          "title": "BPE：按共现频率迭代合并",
+          "role": "mechanism-walkthrough",
+          "description": "以教材示例推演 BPE 的统计、合并与终止过程。",
+          "outcomeRefs": [
+            "explain-bpe"
+          ],
+          "order": 1
+        },
+        {
+          "id": "byte-level-bpe",
+          "title": "字节级 BPE 与未登录词",
+          "role": "extension",
+          "description": "解释以字节为基本符号如何消除未登录词，并说明其词表构成与标准化代价。",
+          "outcomeRefs": [
+            "explain-bpe"
+          ],
+          "order": 2
+        },
+        {
+          "id": "wordpiece-unigram",
+          "title": "WordPiece 与 Unigram：另两种选择标准",
+          "role": "comparison",
+          "description": "对照 BPE 讲解似然评分合并与基于一元语言模型的删词，并汇总对比。",
+          "outcomeRefs": [
+            "compare-methods"
+          ],
+          "order": 3
+        },
+        {
+          "id": "tokenizer-selection",
+          "title": "分词器的选用与质量指标",
+          "role": "decision-procedure",
+          "description": "按无损重构、压缩率和语料匹配度给出选用流程。",
+          "outcomeRefs": [
+            "evaluate-tokenizer"
+          ],
+          "order": 4
+        },
+        {
+          "id": "consolidate",
+          "title": "练习与小结",
+          "role": "check-and-summary",
+          "description": "用推演与比较练习检查达成情况，并桥接到下一点。",
+          "outcomeRefs": [
+            "explain-subword",
+            "explain-bpe",
+            "compare-methods",
+            "evaluate-tokenizer"
+          ],
+          "order": 5
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-subword",
+          "explain-bpe",
+          "compare-methods",
+          "evaluate-tokenizer"
+        ],
+        "method": "完成 BPE 合并推演与三方法对比练习，并对给定语料选出分词器并说明依据。",
+        "successCriteria": [
+          "能写出至少两条正确的合并规则及其依据的词频",
+          "能说明三种方法分别是增词表还是删词表、依据什么标准",
+          "能给出无损重构与压缩率的判断方式"
+        ],
+        "summaryBlockId": "model-summary",
+        "nextPointId": "llm-prompt-engineering"
+      }
+    },
+    "blocks": [
+      {
+        "id": "tb-subword-tokenization",
+        "moduleId": "why-subword",
+        "depth": "core",
+        "kind": "definition",
+        "title": "教材定义：词元化",
+        "markdown": "词元化（Tokenization，分词）是数据预处理中的关键步骤，目的是把原始文本分割成模型可识别、可建模的词元（token）序列，作为大语言模型的输入数据。传统自然语言处理主要使用基于词汇的分词，更接近人的语言认知；但它在中文等语言中可能对相同输入产生不同分词结果，导致包含海量低频词的庞大词表，还会出现未登录词（Out-of-vocabulary，OOV）问题。因此一些模型改用字符作为最小单位，而基于 Transformer 的语言模型则广泛采用**子词分词器（Subword Tokenizer）**，常见方法包括 BPE 分词、WordPiece 分词和 Unigram 分词。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000073"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "词元化（分词）"
+              ],
+              "lineStart": 1103,
+              "lineEnd": 1106,
+              "assetRefs": [],
+              "excerptSha256": "3180be40ae5da82d71700402e15cc7e72c63edc6298559330a7cc9e7e666ac25"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-vocab-tradeoff",
+        "moduleId": "why-subword",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "补充理解：词表粒度上的三种取舍",
+        "markdown": "可以用三个层次理解这个取舍：\n\n- **整词作单位**：词元含义完整、序列短，但词表巨大，遇到新词就成了未登录词。\n- **字符作单位**：词表很小、永不缺字，但序列变长，单个词元携带的语义很少。\n- **子词作单位**：把高频片段（如常见的词缀、词根、汉字组合）保留为一个词元，把罕见词拆成若干已知片段，在词表规模与未登录词之间取得折中。\n\n因此子词分词不是“更精细的文本清理”，而是决定模型看到什么输入单位、序列有多长的建模选择。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-subword-tokenization"
+          ]
+        }
+      },
+      {
+        "id": "tb-bpe-mechanism",
+        "moduleId": "bpe-merge",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材机制：BPE 的迭代合并",
+        "markdown": "BPE 算法在 1994 年提出，最早用于通用的数据压缩，随后被自然语言处理研究者适配到文本分词。它从一组基本符号（例如字母和边界字符）开始，迭代地寻找语料库中的两个相邻词元并把它们替换为新的词元，这一过程称为**合并**。合并的选择标准是计算两个连续词元的共现频率：每次迭代都选中当前最频繁出现的一对词元进行合并。合并过程持续进行，直到达到预定义的词表大小。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000074"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "BPE 分词"
+              ],
+              "lineStart": 1107,
+              "lineEnd": 1110,
+              "assetRefs": [],
+              "excerptSha256": "3fa3133701d70eb80c43716f2595bbb276bcecc755ede604e2037ed71f8610af"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-bpe-intuition",
+        "moduleId": "bpe-merge",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "补充直觉：把最常相邻的两块粘在一起",
+        "markdown": "可以把 BPE 想成反复做同一件手工：先让每个单词拆成单块积木，然后每一轮找出**最常挨在一起**的两块，把它们粘成一块新积木并写进词表，再把这条粘法应用到语料中所有出现的位置。出现得越多，被粘得越早，新词元就越“常用”；轮次则决定词表最终有多大。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-bpe-mechanism"
+          ]
+        }
+      },
+      {
+        "id": "tb-bpe-worked-example",
+        "moduleId": "bpe-merge",
+        "depth": "core",
+        "kind": "worked-example",
+        "title": "教材例 4.2：五个单词的合并推演",
+        "markdown": "教材用五个英文单词 `loop`、`pool`、`loot`、`tool`、`loots` 演示这一流程。初始基本符号表为 `l`、`o`、`p`、`t`、`s`，五个词的出现次数分别为 15、10、10、5、8。\n\n1. 统计相邻词对，`oo` 共出现 $15+10+10+5+8=48$ 次，是最频繁的词对，于是学习到第一条合并规则 `(o, o) → oo`，把它加入词表并应用到全部单词。\n2. 此时语料中 `l` 与 `oo` 相邻出现 33 次，学习到 `(l, oo) → loo`。\n3. 随后 `loo` 与 `t` 最频繁，合并得到三字符词元 `loot`。\n\n重复上述过程，直到达到所设置的终止词表量。教材给出的参考实现把这个循环写成三步：统计词频、统计相邻词对频率、合并最频繁词对，循环次数由最大合并次数控制。如果文本中包含训练语料里没有的字符，该字符会被转换为未知词元（如 `<UNK>`）。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000075"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "BPE 算法的代码如下："
+              ],
+              "lineStart": 1111,
+              "lineEnd": 1190,
+              "assetRefs": [],
+              "excerptSha256": "f7d1e50375c68f424eabbf0d5ce560fe3d59af18c56e4ab356b40061165fe985"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-byte-level-bpe",
+        "moduleId": "byte-level-bpe",
+        "depth": "advanced",
+        "kind": "explanation",
+        "title": "补充：字节级 BPE 如何消除未登录词",
+        "markdown": "字节级别的 BPE（Byte-level BPE）把**字节**而不是字符作为合并的基本符号，因此任何文本都能拆成 0–255 的字节序列，未登录词问题随之消失。教材给出的具体数字是：GPT-2 的词表大小为 50,257，其中包含 256 个字节基本词元、一个特殊的文末词元，以及通过 50,000 次合并学习到的词元；配合处理标点等附加规则，GPT-2 的分词器分词时不再需要 `<UNK>`。采用这种方法的代表性模型包括 GPT-2、BART 和 LLaMA。\n\n代价是基本词表只能覆盖字节而不是“语义字符”，并且 Unicode 中重复编码的特殊字符可能需要标准化（例如 NFKC）预处理——教材同时提醒 NFKC 并非无损，可能降低分词性能。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-bpe-worked-example"
+          ]
+        }
+      },
+      {
+        "id": "tb-wordpiece",
+        "moduleId": "wordpiece-unigram",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材机制：WordPiece",
+        "markdown": "WordPiece 是谷歌内部非公开的分词算法，最初在开发语音搜索系统时提出，2016 年被用于机器翻译系统，2018 年被 BERT 采用为分词器。它与 BPE 思路相似，都通过迭代合并连续词元，但**合并的选择标准不同**：合并前先训练一个语言模型，用它为所有可能的词元对评分，每次合并选择使训练数据似然性增加最多的词元对。\n\n由于官方未发布实现，教材参考 Hugging Face 在线课程给出的版本：从包含特殊词元和初始词汇表的小词表开始，通过给词内字符添加前缀（如 BERT 的 `##`）来标识子词，因此 `word` 的初始拆分是 `w##o##r##d`。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000076"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "WordPiece 分词"
+              ],
+              "lineStart": 1191,
+              "lineEnd": 1200,
+              "assetRefs": [],
+              "excerptSha256": "1b5f8b12d22946d346cdce2d07fbf4a921e1fa44db77e33a85dd783e8caa6b4e"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-wordpiece-score",
+        "moduleId": "wordpiece-unigram",
+        "depth": "support",
+        "kind": "formula",
+        "title": "补充：WordPiece 的词对评分公式",
+        "markdown": "教材给出的词对评分公式为：\n\n$$\\mathrm{得分} = \\frac{\\mathrm{词对出现的频率}}{\\mathrm{第一个词出现的频率} \\times \\mathrm{第二个词出现的频率}}$$\n\n这个比值与点互信息的思路一致：分母惩罚两个词元各自的高频出现，只有“总是一起出现、但单独出现并不算多”的组合才会得到高分。所以 WordPiece 并不会复制 BPE 的“谁最频繁就合并谁”，而是优先合并那些对语言模型最有信息增益的片段。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-wordpiece"
+          ]
+        }
+      },
+      {
+        "id": "tb-unigram",
+        "moduleId": "wordpiece-unigram",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材机制：Unigram",
+        "markdown": "Unigram 分词与 BPE、WordPiece 的方向相反：它从语料库中一组足够大的字符串或词元初始集合开始，迭代地**删除**词元，直到达到预期的词表大小。删除的选择标准是：假设从当前词表中删掉某个词元，计算训练语料似然的增加情况。\n\n这一步基于一个训练好的一元语言模型完成，而该模型用期望最大化（EM）算法估计：每次迭代先基于旧语言模型找到当前最优分词方式，再重新估计一元概率以更新模型；寻找最优分词时一般使用动态规划（维特比算法）提高效率。采用该方法的代表性模型包括 T5 和 mBART。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000077"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "Unigram 分词"
+              ],
+              "lineStart": 1201,
+              "lineEnd": 1204,
+              "assetRefs": [],
+              "excerptSha256": "82df6e51a72c479b4ad3fb67776c5ac2491fb9c388e43fc2de365c078aa208ba"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-compare-three",
+        "moduleId": "wordpiece-unigram",
+        "depth": "support",
+        "kind": "comparison",
+        "title": "补充对比：三种子词分词的选择标准",
+        "markdown": "| 方法 | 词表构建方向 | 选择标准 | 教材提到的代表模型 |\n|---|---|---|---|\n| BPE | 自底向上，逐步合并增词 | 合并共现频率最高的相邻词元对 | GPT-2、BART、LLaMA |\n| WordPiece | 自底向上，逐步合并增词 | 合并使训练数据似然增加最多的词元对 | BERT |\n| Unigram | 自顶向下，逐步删词 | 删除后训练语料似然增加最多的词元（一元语言模型 + EM） | T5、mBART |\n\n三者的共同目标都是用小规模词表覆盖开放文本，差别在于“先有基本符号再加词”还是“先有大词表再删词”，以及用什么标准判断一次合并或删除是否划算。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-bpe-mechanism",
+            "tb-bpe-worked-example",
+            "tb-wordpiece",
+            "tb-unigram"
+          ]
+        }
+      },
+      {
+        "id": "tb-tokenizer-selection",
+        "moduleId": "tokenizer-selection",
+        "depth": "core",
+        "kind": "procedure",
+        "title": "教材要点：分词器的选用与两个指标",
+        "markdown": "直接复用已有分词器（例如 OPT 和 GPT-3 使用 GPT-2 的分词器）比较方便，但针对预训练语料专门训练或设计的分词器会更有效，尤其是语料混合了多领域、多语言和多种格式时。最近的大语言模型通常使用 SentencePiece 代码库为预训练语料训练定制分词器，该代码库支持字节级 BPE 和 Unigram。\n\n训练高效分词器应重点关注两个因素：\n\n1. **无损重构**：分词结果能够准确无误地还原为原始输入文本。\n2. **高压缩率**：给定文本经分词后词元数量尽可能少。压缩率按原始文本的 UTF-8 字节数除以分词器生成的词元数计算：\n\n$$\\mathrm{压缩率} = \\frac{\\mathrm{UTF-8字节数}}{\\mathrm{词元数}}$$\n\n例如 1MB（1,048,576 字节）的文本被分词为 200,000 个词元，压缩率即 $1{,}048{,}576/200{,}000 = 5.24$。\n\n教材还提醒：LLaMA 基于主要包含英语的预训练语料训练 BPE 分词器，处理中文等非英语数据时可能表现不佳，甚至增加推理延迟；针对数学能力，BPE 可能把整数 7,481 切成 `7481`、把 74,815 切成 `74815`，同样的数字被切成不同子串会降低数学题求解能力，专门设计数字分词方式可以避免这种不一致。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000078"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "分词器的选用"
+              ],
+              "lineStart": 1205,
+              "lineEnd": 1218,
+              "assetRefs": [],
+              "excerptSha256": "a6e15a5e45a85abe23731c5064a33f787e43d3f73e83657cc1679e3949a815af"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-tokenizer-checklist",
+        "moduleId": "tokenizer-selection",
+        "depth": "support",
+        "kind": "procedure",
+        "title": "补充：选型检查清单",
+        "markdown": "把教材要点落成一套可执行的检查顺序：\n\n1. **看语料**：列出目标语言、领域与格式；多语言或含大量数字、代码时，单语分词器往往不够用。\n2. **定算法**：需要字节回退时优先字节级 BPE；希望词表紧凑、可剪枝时考虑 Unigram；复用生态时看目标模型原本的分词器。\n3. **训到目标词表**：合并或删除循环都按目标词表大小终止。\n4. **验无损重构**：任取样本分词再还原，确认与原文字节一致。\n5. **测压缩率**：用 UTF-8 字节数除以词元数，压缩率过低意味着更长的序列与更高的推理成本。\n6. **查关键字符类**：单独抽查数字、空格、非母语文本，确认没有被切成不一致的子串。\n7. **评估适配**：若沿用旧分词器扩展模型，需实测下游任务是否退化。\n\n取舍时没有单一赢家：词表更大通常压缩率更高，但嵌入参数与稀有词元也会增多；判断标准应是当前语料与任务下的重构正确性、压缩率和数值/多语言表现的组合。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-tokenizer-selection",
+            "model-compare-three"
+          ]
+        }
+      },
+      {
+        "id": "model-exercise",
+        "moduleId": "consolidate",
+        "depth": "core",
+        "kind": "exercise",
+        "title": "练习：推演合并与解释评分",
+        "markdown": "**练习一（BPE 推演）**：沿用教材的五个单词 `loop`（15）、`pool`（10）、`loot`（10）、`tool`（5）、`loots`（8），写出前两条合并规则，并说明第二条规则为什么是它而不是其他词对。\n\n**练习二（标准对比）**：如果一次合并候选词对的出现次数最高，但其中某个词元单独出现也非常频繁，BPE 与 WordPiece 会不会做出相同选择？请结合两者各自的选择标准回答。\n\n**练习三（选型）**：某团队要在中英混合、含大量数字的技术文档上继续预训练一个原本只用英文语料训练的分词器，请给出至少两条检查项，并说明为什么直接沿用旧分词器有风险。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-bpe-worked-example",
+            "tb-wordpiece",
+            "tb-unigram",
+            "tb-tokenizer-selection"
+          ]
+        }
+      },
+      {
+        "id": "model-summary",
+        "moduleId": "consolidate",
+        "depth": "core",
+        "kind": "summary",
+        "title": "小结与下一点衔接",
+        "markdown": "词元化决定模型看到的输入单位：整词分词词表庞大且易出未登录词，字符分词序列过长，子词分词用有限词表覆盖开放文本。三种主流方法共享“用小词元拼出任意文本”的目标，但选择标准不同——BPE 反复合并最频繁的相邻词对；WordPiece 用似然增益评分决定合并；Unigram 从大词表出发按一元语言模型逐步删词。字节级 BPE 以 256 个字节为基本符号彻底消除未登录词，代价是依赖标准化预处理。\n\n落地时用无损重构和压缩率衡量分词器质量，并检查它与语料的语言、领域和数字表达是否匹配。分词得到的词元序列正是后续**提示工程**的操作对象：提示的长度、截断和成本都按词元计算。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "model-byte-level-bpe",
+            "model-compare-three",
+            "model-tokenizer-checklist",
+            "model-exercise"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "tokenizer-check",
+        "type": "formative-check",
+        "anchorBlockId": "model-exercise",
+        "moduleId": "consolidate",
+        "depth": "core",
+        "title": "自测：合并规则与评分标准",
+        "outcomeRefs": [
+          "explain-bpe",
+          "compare-methods"
+        ],
+        "learningPurpose": "检查学习者能否独立推演 BPE 合并规则，并区分三种子词分词的选择标准。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "tb-bpe-worked-example",
+            "tb-wordpiece",
+            "tb-unigram"
+          ]
+        },
+        "config": {
+          "format": "short-answer",
+          "questions": [
+            "写出例 4.2 中前两条合并规则，并给出支撑它们的词频统计。",
+            "说明 WordPiece 与 BPE 在“选哪个词对合并”上的差别。",
+            "Unigram 是从大词表增词还是删词？依据什么标准决定删哪个词元？"
+          ],
+          "revealAnswers": false
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "请书面回答：①例 4.2 的前两条合并规则及依据词频；②WordPiece 与 BPE 合并标准的不同；③Unigram 的删词方向与选择标准。可回到正文对照检查。"
+        }
+      }
+    ]
+  },
+  "subtitle": "第二章 大模型",
+  "clusterId": "foundation-models",
+  "clusterIds": [
+    "foundation-models"
+  ],
+  "role": "branch",
+  "related": [],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000073"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "词元化（分词）"
+      ],
+      "lineStart": 1103,
+      "lineEnd": 1106,
+      "assetRefs": [],
+      "excerptSha256": "3180be40ae5da82d71700402e15cc7e72c63edc6298559330a7cc9e7e666ac25"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000074"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "BPE 分词"
+      ],
+      "lineStart": 1107,
+      "lineEnd": 1110,
+      "assetRefs": [],
+      "excerptSha256": "3fa3133701d70eb80c43716f2595bbb276bcecc755ede604e2037ed71f8610af"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000075"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "BPE 算法的代码如下："
+      ],
+      "lineStart": 1111,
+      "lineEnd": 1190,
+      "assetRefs": [],
+      "excerptSha256": "f7d1e50375c68f424eabbf0d5ce560fe3d59af18c56e4ab356b40061165fe985"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000076"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "WordPiece 分词"
+      ],
+      "lineStart": 1191,
+      "lineEnd": 1200,
+      "assetRefs": [],
+      "excerptSha256": "1b5f8b12d22946d346cdce2d07fbf4a921e1fa44db77e33a85dd783e8caa6b4e"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000077"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "Unigram 分词"
+      ],
+      "lineStart": 1201,
+      "lineEnd": 1204,
+      "assetRefs": [],
+      "excerptSha256": "82df6e51a72c479b4ad3fb67776c5ac2491fb9c388e43fc2de365c078aa208ba"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000078"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "分词器的选用"
+      ],
+      "lineStart": 1205,
+      "lineEnd": 1218,
+      "assetRefs": [],
+      "excerptSha256": "a6e15a5e45a85abe23731c5064a33f787e43d3f73e83657cc1679e3949a815af"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    2312,
+    2436
+  ],
+  "scale": 0.94
+}

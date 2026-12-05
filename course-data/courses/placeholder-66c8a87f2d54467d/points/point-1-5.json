@@ -1,0 +1,557 @@
+{
+  "id": "point-1-5",
+  "title": "并行计算的实现",
+  "shortSummary": "说明 MapReduce 如何借助分片、并行任务、Shuffle 与容错机制实现分布式并行计算。",
+  "keyTerms": [
+    "并行计算",
+    "任务调度",
+    "容错",
+    "Shuffle"
+  ],
+  "animationType": "heartbeatTaskDispatch",
+  "animationSuggestion": "按轮次展示心跳与派发：每一步高亮发送心跳的 TaskTracker、JobTracker 取出的任务以及任务在节点上的运行状态；在其中一轮让某节点失效，显示其任务被退回队列并被另一空闲节点领取，同时用文字说明当前规则，并提供重播回到同一初始状态。",
+  "difficulty": "中等",
+  "importance": 0.86,
+  "prerequisites": [
+    "point-1-4"
+  ],
+  "origin": "textbook",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "mechanism-procedure",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "保留教材关于数据分布存储、任务调度、本地计算、任务粒度、Partition、Combine 与任务管道的定义和数值边界，按机制到流程再到检查的顺序重排讲解，补充算例与练习但不改变教材结论。",
+      "estimatedMinutes": 18,
+      "outcomes": [
+        {
+          "id": "explain-parallel-architecture",
+          "text": "解释数据分布存储、分布式并行计算与本地计算三者如何共同支撑 MapReduce 的并行执行。"
+        },
+        {
+          "id": "explain-scheduling-fault-tolerance",
+          "text": "说明 JobTracker 与 TaskTracker 的心跳式任务调度过程，以及 TaskTracker 故障时任务如何被转交重跑。"
+        },
+        {
+          "id": "apply-granularity-partition-combine",
+          "text": "依据任务粒度、Partition 与 Combine 规则，判断一批输入应如何切分、分区并在何处做本地归并。"
+        }
+      ],
+      "misconceptions": [
+        "把 MapReduce 的并行理解为单纯多开线程或进程，忽略数据分布存储和本地计算对网络带宽的约束。",
+        "认为每个 Reduce 任务会读取全部中间结果，忽略 Partition 已按 key 把中间结果划分为 R 份。",
+        "把 Combine 当成可以替代 Reduce 的完整聚合步骤，忽略它只是 Map 端的可选本地预处理。"
+      ],
+      "modules": [
+        {
+          "id": "intro-and-three-pillars",
+          "title": "并行的三个协作方面",
+          "role": "opening",
+          "description": "从任务能同时运行这一表象切入，指出并行计算依赖三个相互配合的方面。",
+          "outcomeRefs": [
+            "explain-parallel-architecture"
+          ],
+          "order": 0
+        },
+        {
+          "id": "distributed-storage",
+          "title": "数据分布存储",
+          "role": "mechanism",
+          "description": "HDFS 的 NameNode 与 DataNode 结构、Block 切分与多副本存储。",
+          "outcomeRefs": [
+            "explain-parallel-architecture"
+          ],
+          "order": 1
+        },
+        {
+          "id": "parallel-scheduling",
+          "title": "分布式并行计算与调度",
+          "role": "mechanism",
+          "description": "JobTracker 主控、TaskTracker 执行、心跳请求任务与故障转交。",
+          "outcomeRefs": [
+            "explain-scheduling-fault-tolerance"
+          ],
+          "order": 2
+        },
+        {
+          "id": "locality-and-granularity",
+          "title": "本地计算与任务粒度",
+          "role": "mechanism",
+          "description": "把计算放到数据所在节点，以及按 Block 大小确定 Map 任务数量。",
+          "outcomeRefs": [
+            "explain-parallel-architecture",
+            "apply-granularity-partition-combine"
+          ],
+          "order": 3
+        },
+        {
+          "id": "partition-and-combine",
+          "title": "Partition、Combine 与中间结果拉取",
+          "role": "mechanism",
+          "description": "中间结果按 key 分区的规则、Map 端合并的作用，以及 Reduce 如何取数。",
+          "outcomeRefs": [
+            "apply-granularity-partition-combine"
+          ],
+          "order": 4
+        },
+        {
+          "id": "pipeline-and-check",
+          "title": "任务管道与达成检查",
+          "role": "transfer",
+          "description": "把多份 Reduce 输出作为下一轮并行任务的输入，并用情境题检验理解。",
+          "outcomeRefs": [
+            "explain-parallel-architecture",
+            "explain-scheduling-fault-tolerance",
+            "apply-granularity-partition-combine"
+          ],
+          "order": 5
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-parallel-architecture",
+          "explain-scheduling-fault-tolerance",
+          "apply-granularity-partition-combine"
+        ],
+        "method": "完成情境判断题，说明输入如何切分为 Map 任务、中间结果如何分区，并解释某个节点故障后作业为何仍能完成。",
+        "successCriteria": [
+          "能指出三个协作方面各自解决的问题",
+          "能按 hash(key) mod R 说明中间结果归属哪个 Reduce",
+          "能说明 Combine 不能替代 Reduce 的原因"
+        ],
+        "exerciseBlockId": "model-pipeline-exercise"
+      }
+    },
+    "blocks": [
+      {
+        "id": "tb-three-pillars",
+        "moduleId": "intro-and-three-pillars",
+        "depth": "core",
+        "kind": "definition",
+        "title": "教材：并行的三个协作方面",
+        "markdown": "MapReduce 计算模型适合在大量计算机组成的大规模集群上并行运行，每一个 Map 任务和每一个 Reduce 任务都可以同时运行在一个单独的计算节点上。教材把这种并行计算的实现归结为三个方面：数据分布存储、分布式并行计算和本地计算，三者共同合作完成并行分布式计算的任务。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000006"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "并行计算的实现"
+              ],
+              "lineStart": 207,
+              "lineEnd": 262,
+              "assetRefs": [],
+              "excerptSha256": "3c52d29cd25c592aae041fdf7aa4d8a5b84a5a91671c76da489846648f441e28"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-three-cooperate",
+        "moduleId": "intro-and-three-pillars",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "补充：为什么必须是三者配合",
+        "markdown": "只把任务拆开并行执行还不够：任务要能读到输入，就必须有跨机器的数据分布；任务要被真正跑起来，就必须有调度与监控；任务若把数据从别处搬到计算节点，网络带宽又会迅速成为瓶颈。三个方面分别回答数据在哪、谁在跑、在哪跑，缺一项并行就退化为昂贵的数据搬运。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-three-pillars"
+          ]
+        }
+      },
+      {
+        "id": "tb-hdfs-storage",
+        "moduleId": "distributed-storage",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材：HDFS 的数据分布存储",
+        "markdown": "Hadoop 的分布式文件系统 HDFS 由一个管理节点 NameNode 和 N 个数据节点 DataNode 组成，每个节点都是一台普通计算机，使用方式与单机文件系统类似。底层实现上，文件被切割成 Block 分散存储到不同 DataNode 上；每个 Block 还可以复制数份存放在不同的 DataNode 上以实现容错容灾。NameNode 是 HDFS 的核心，它维护数据结构，记录每个文件被切成多少个 Block、这些 Block 可以从哪些 DataNode 取得，以及各个 DataNode 的状态。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000006"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "并行计算的实现"
+              ],
+              "lineStart": 207,
+              "lineEnd": 262,
+              "assetRefs": [],
+              "excerptSha256": "3c52d29cd25c592aae041fdf7aa4d8a5b84a5a91671c76da489846648f441e28"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-replica-intuition",
+        "moduleId": "distributed-storage",
+        "depth": "support",
+        "kind": "example",
+        "title": "补充：多副本带来的两个直接好处",
+        "markdown": "以一份 1 GB 的输入为例：若 Block 为 64 MB，它会被切成 16 个 Block。每个 Block 存多份副本后，一方面某个 DataNode 损坏时仍能从其他节点读到同一 Block，作业不必中断；另一方面同一 Block 往往有多个可选位置，调度时可以优先选择离计算任务更近的那份，从而减少跨节点流量。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-hdfs-storage"
+          ]
+        }
+      },
+      {
+        "id": "tb-jobtracker-scheduling",
+        "moduleId": "parallel-scheduling",
+        "depth": "core",
+        "kind": "procedure",
+        "title": "教材：JobTracker 与 TaskTracker 的调度",
+        "markdown": "Hadoop 中作为主控的 JobTracker 负责调度和管理其他 TaskTracker，它可以运行在集群中任一台计算机上；TaskTracker 负责执行任务，必须运行在 DataNode 上，因此 DataNode 既是数据存储节点也是计算节点。JobTracker 把 Map 任务和 Reduce 任务分发给空闲的 TaskTracker 让它们并行运行，并监控运行情况；如果某个 TaskTracker 出故障，JobTracker 会把它负责的任务转交给另一个空闲的 TaskTracker 重新运行。\n\n调度开始前，master 节点的 NameNode、SecondaryNameNode、JobTracker 和 slave 节点的 DataNode、TaskTracker 都必须已启动。MapReduce 作业通常由 JobClient 通过 `runJob` 方法向 master 节点的 JobTracker 提交，JobTracker 把请求加入作业队列；TaskTracker 则一直通过 RPC 向 JobTracker 发送心跳信号询问有没有任务可做。若作业队列不为空，心跳就会获得派发的任务，TaskTracker 接到任务后在本地建立起任务执行。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000006"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "并行计算的实现"
+              ],
+              "lineStart": 207,
+              "lineEnd": 262,
+              "assetRefs": [],
+              "excerptSha256": "3c52d29cd25c592aae041fdf7aa4d8a5b84a5a91671c76da489846648f441e28"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-heartbeat-walkthrough",
+        "moduleId": "parallel-scheduling",
+        "depth": "support",
+        "kind": "worked-example",
+        "title": "补充：一次调度与一次故障转交",
+        "markdown": "设某作业被拆成 6 个 Map 任务，集群中有 3 个空闲 TaskTracker。\n\n1. 三个 TaskTracker 各自发送心跳，JobTracker 从队列取出 3 个任务分别派发。\n2. 三个任务在各自节点上并行执行，JobTracker 通过后续心跳与状态汇报监控它们。\n3. 节点 B 突然失效，JobTracker 判定其任务失败，把该 Map 任务转交给下一次心跳的空闲节点重跑，重跑使用同一份输入 Block 的另一副本。\n4. 6 个任务全部完成后队列清空，作业的 Map 阶段结束。\n\n关键点在于：任务派发由 slave 主动请求触发，而不是 master 强行推送，因此调度可以自然适配节点的忙闲状态。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-jobtracker-scheduling"
+          ]
+        }
+      },
+      {
+        "id": "tb-locality-granularity",
+        "moduleId": "locality-and-granularity",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材：本地计算与任务粒度",
+        "markdown": "数据存储在哪一台计算机上，就由这台计算机完成这部分数据的计算，这样可以减少数据在网络上的传输，降低对网络带宽的需求。在基于集群的分布式并行系统中计算节点可以很方便地扩充，但数据需要在不同计算机之间流动，网络带宽因此成为瓶颈，所以本地计算是节约网络带宽最有效的手段，业界把它形容为移动计算比移动数据更经济。\n\n在任务粒度上，把原始大数据集切成小数据集时，通常让小数据集小于或等于 HDFS 中一个 Block 的大小（缺省 64M），这样能保证一个小数据集位于一台计算机上，便于本地计算。有 M 个小数据集待处理就启动 M 个 Map 任务，这 M 个 Map 任务分布在 N 台计算机上并行运行，而 Reduce 任务的数量 R 由用户指定。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000006"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "并行计算的实现"
+              ],
+              "lineStart": 207,
+              "lineEnd": 262,
+              "assetRefs": [],
+              "excerptSha256": "3c52d29cd25c592aae041fdf7aa4d8a5b84a5a91671c76da489846648f441e28"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-granularity-tradeoff",
+        "moduleId": "locality-and-granularity",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "补充：粒度为什么不能任意小",
+        "markdown": "把分片切得远小于一个 Block，虽然任务更多、看似更并行，但每个任务都要单独启动、调度并汇报状态，固定的调度与启动开销会迅速上升，而且分片边界与 Block 边界不再对齐，本地计算的前提也被破坏。反过来，让分片明显大于一个 Block，单个任务就要跨节点读取数据，同样要付出网络代价。因此分片不超过一个 Block 是一个兼顾本地性与调度开销的经验边界，而不是可以随意调整的数字。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-locality-granularity",
+            "tb-three-pillars"
+          ]
+        }
+      },
+      {
+        "id": "tb-partition",
+        "moduleId": "partition-and-combine",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材：Partition 把中间结果分给 R 个 Reduce",
+        "markdown": "Partition 是选择配置，主要作用是在有多个 Reduce 的情况下，指定 Map 的结果由某一个 Reduce 处理，每一个 Reduce 都会有单独的输出文件。它把 Map 任务输出的中间结果按 key 的范围划分成 R 份（R 是预先定义的 Reduce 任务个数），划分时通常使用 hash 函数，例如 `hash(key) mod R`。这样可以保证某一段范围内的 key 一定由同一个 Reduce 任务处理，从而简化 Reduce 的过程。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000006"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "并行计算的实现"
+              ],
+              "lineStart": 207,
+              "lineEnd": 262,
+              "assetRefs": [],
+              "excerptSha256": "3c52d29cd25c592aae041fdf7aa4d8a5b84a5a91671c76da489846648f441e28"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-partition-example",
+        "moduleId": "partition-and-combine",
+        "depth": "support",
+        "kind": "worked-example",
+        "title": "补充：R = 3 时 key 如何落位",
+        "markdown": "取 R = 3，对 key 取三个简单哈希值：`hash(apple) = 7`、`hash(banana) = 8`、`hash(cherry) = 9`。按 `hash(key) mod 3` 计算：\n\n- `7 mod 3 = 1`，apple 归 Reduce 1；\n- `8 mod 3 = 2`，banana 归 Reduce 2；\n- `9 mod 3 = 0`，cherry 归 Reduce 0。\n\n于是相同 key 的中间结果必定落到同一个 Reduce，各 Reduce 只汇总自己那一段 key，不必彼此协商。这也解释了为什么 R 一旦确定，分区规则必须对全部 Map 任务保持一致。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-partition"
+          ]
+        }
+      },
+      {
+        "id": "tb-combine",
+        "moduleId": "partition-and-combine",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材：Combine 在 Map 端先归并",
+        "markdown": "在 partition 之前，还可以先对中间结果做 combine，即把中间结果中相同 key 的 `<key, value>` 对合并成一对。Combiner 是可选择的，主要作用是在每一个 Map 执行完分析以后，在本地优先做 Reduce 的工作，减少 Reduce 过程中的数据传输量。Combine 过程与 Reduce 过程类似，很多情况下可以直接使用 Reduce 函数，但它是作为 Map 任务的一部分，在执行完 Map 函数后紧接着执行的。Combine 能减少中间结果中 `<key, value>` 对的数目，从而减少网络流量。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000006"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "并行计算的实现"
+              ],
+              "lineStart": 207,
+              "lineEnd": 262,
+              "assetRefs": [],
+              "excerptSha256": "3c52d29cd25c592aae041fdf7aa4d8a5b84a5a91671c76da489846648f441e28"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-combine-boundary",
+        "moduleId": "partition-and-combine",
+        "depth": "advanced",
+        "kind": "comparison",
+        "title": "补充：Combine 与 Reduce 的边界",
+        "markdown": "两者都按相同 key 归并 `<key, value>`，但角色不同：Combine 只处理本机 Map 输出，是可选项，输入是每个 Map 的局部结果；Reduce 处理来自全部 Map、经 Partition 汇聚到自己的那一段 key，是作业的必经阶段。\n\n由此得到两条判断规则：一是 Combine 只能在可结合、可交换的聚合上使用，否则局部先合并会得到不同结果；二是即使跳过 Combine，Reduce 仍会完成最终聚合，只是要传输更多中间数据。因此 Combine 是在不改变结果的前提下省流量，而不是替代 Reduce。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-combine",
+            "tb-partition"
+          ]
+        }
+      },
+      {
+        "id": "tb-reduce-fetch",
+        "moduleId": "partition-and-combine",
+        "depth": "support",
+        "kind": "procedure",
+        "title": "教材：Reduce 任务从 Map 节点取中间结果",
+        "markdown": "Map 任务的中间结果在做完 Combine 和 Partition 之后，以文件形式存于本地磁盘。中间结果文件的位置会通知主控 JobTracker，JobTracker 再通知 Reduce 任务到哪一个 DataNode 上去取中间结果。所有 Map 任务产生的中间结果均按其 key 用同一个 Hash 函数划分成 R 份，R 个 Reduce 任务各自负责一段 key 区间；每个 Reduce 需要向许多 Map 任务节点取得落在其负责区间内的中间结果，然后执行 Reduce 函数形成最终结果文件。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000006"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "并行计算的实现"
+              ],
+              "lineStart": 207,
+              "lineEnd": 262,
+              "assetRefs": [],
+              "excerptSha256": "3c52d29cd25c592aae041fdf7aa4d8a5b84a5a91671c76da489846648f441e28"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-task-pipeline",
+        "moduleId": "pipeline-and-check",
+        "depth": "support",
+        "kind": "other",
+        "title": "教材：任务管道",
+        "markdown": "有 R 个 Reduce 任务，就会有 R 个最终结果，很多情况下这 R 个最终结果并不需要合并成一个最终结果。因为这 R 个最终结果又可以作为另一个计算任务的输入，开始另一个并行计算任务。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-22c0afa994c4e0a587f2ff89",
+              "blockIds": [
+                "block-000006"
+              ],
+              "headingPath": [
+                "MapReduce",
+                "并行计算的实现"
+              ],
+              "lineStart": 207,
+              "lineEnd": 262,
+              "assetRefs": [],
+              "excerptSha256": "3c52d29cd25c592aae041fdf7aa4d8a5b84a5a91671c76da489846648f441e28"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-pipeline-exercise",
+        "moduleId": "pipeline-and-check",
+        "depth": "core",
+        "kind": "exercise",
+        "title": "达成分区与本地归并判断",
+        "markdown": "某输入为 640 MB 的日志文件，Block 取 64 MB，Reduce 个数 R = 4，键为日志中的日期字段。请回答：\n\n1. 输入会生成多少个 Map 任务？依据是什么？\n2. 若某条记录算出的 `hash(key) mod 4 = 3`，它会被哪个 Reduce 处理？\n3. 若统计逻辑是对每个日期计数求和，能否在 Map 端使用 Combiner？为什么？\n4. 若把 R 改为 8，Partition 规则需要怎样变化，已完成的 Map 任务结果还能直接使用吗？\n5. 若这 R 个 Reduce 结果还要作为下一轮作业的输入，需要先把它们合并成一个文件吗？\n\n作答后可对照教材规则检查：分片不超过一个 Block、同一 hash 函数对全部 Map 一致、Combine 只在可结合聚合上使用。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-locality-granularity",
+            "tb-partition",
+            "tb-combine",
+            "tb-reduce-fetch",
+            "tb-task-pipeline"
+          ]
+        }
+      },
+      {
+        "id": "model-summary",
+        "moduleId": "pipeline-and-check",
+        "depth": "core",
+        "kind": "summary",
+        "title": "小结：并行的三条支柱与两道阀门",
+        "markdown": "回到最初的问题：MapReduce 的并行之所以可行，是因为数据先被切成 Block 并多副本存放，计算被调度到数据所在的节点上执行，任务由主控节点统一下发并在故障时转交重跑。\n\n在此之上还有两道阀门控制数据流动：Partition 决定中间结果去哪个 Reduce，Combine 决定在 Map 端先合并掉多少中间数据。理解这两道阀门，就能判断一个作业是该增加 Reduce 数、该加 Combiner，还是该调整分片大小。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-three-pillars",
+            "tb-jobtracker-scheduling",
+            "tb-locality-granularity",
+            "tb-partition",
+            "tb-combine",
+            "tb-task-pipeline"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "la-scheduling-check",
+        "type": "formative-check",
+        "anchorBlockId": "model-heartbeat-walkthrough",
+        "moduleId": "parallel-scheduling",
+        "depth": "core",
+        "title": "调度与故障转交判断",
+        "outcomeRefs": [
+          "explain-scheduling-fault-tolerance"
+        ],
+        "learningPurpose": "检查学习者能否把心跳请求派发与故障转交的规则用于新场景。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "tb-jobtracker-scheduling"
+          ]
+        },
+        "config": {
+          "attempts": 2
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "若某 TaskTracker 在执行 Map 任务时突然失效，说明 JobTracker 如何得知失败，并指出该任务会被交给谁、依据什么规则重跑。"
+        }
+      },
+      {
+        "id": "la-partition-check",
+        "type": "formative-check",
+        "anchorBlockId": "model-partition-example",
+        "moduleId": "partition-and-combine",
+        "depth": "core",
+        "title": "分区落位判断",
+        "outcomeRefs": [
+          "apply-granularity-partition-combine"
+        ],
+        "learningPurpose": "检查学习者能否把 R 个 Reduce 的哈希分区规则应用到新的 key 上。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "tb-partition"
+          ]
+        },
+        "config": {
+          "attempts": 2
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "设 R = 5，某 key 的哈希值为 17，请写出它应交给哪个 Reduce，并说明如果另一个 Map 任务对同一 key 使用不同的哈希函数会发生什么。"
+        }
+      }
+    ]
+  },
+  "subtitle": "MapReduce",
+  "clusterId": "chapter-1",
+  "clusterIds": [
+    "chapter-1"
+  ],
+  "role": "branch",
+  "related": [
+    "point-1-7"
+  ],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-22c0afa994c4e0a587f2ff89",
+      "blockIds": [
+        "block-000006"
+      ],
+      "headingPath": [
+        "MapReduce",
+        "并行计算的实现"
+      ],
+      "lineStart": 207,
+      "lineEnd": 262,
+      "assetRefs": [],
+      "excerptSha256": "3c52d29cd25c592aae041fdf7aa4d8a5b84a5a91671c76da489846648f441e28"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    1004,
+    2011
+  ],
+  "scale": 0.93
+}

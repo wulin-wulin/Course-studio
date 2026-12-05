@@ -1,0 +1,695 @@
+{
+  "id": "point-7-2",
+  "title": "操作系统安全",
+  "shortSummary": "分析操作系统的身份认证、访问控制、隔离与审计等安全机制及其实现要点。",
+  "keyTerms": [
+    "操作系统安全",
+    "身份认证",
+    "隔离",
+    "审计"
+  ],
+  "animationType": "osAccessCheckFlow",
+  "animationSuggestion": "用一条从左到右的请求流水线展示：访问请求到达后先经过强制访问控制检查，再经过自主访问控制检查，两个检查都有通过和拒绝两个分支；允许与拒绝都汇入审计记录节点，并可切换“两个许可都通过”“仅强制许可通过”等情景观察判定与审计结果。",
+  "difficulty": "中等",
+  "importance": 0.86,
+  "prerequisites": [
+    "point-5-1",
+    "point-6-1",
+    "point-7-1"
+  ],
+  "origin": "textbook",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "concept-mechanism-case",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "保留教材对安全目标、设计原则与机制分类的原始定义，按“目标—原则—机制—实例”重排讲解顺序，补充判定流程、风险提示与情境练习，不改变教材事实与边界。",
+      "estimatedMinutes": 22,
+      "outcomes": [
+        {
+          "id": "explain-os-goals",
+          "text": "说明操作系统安全在计算机系统中的地位与四项主要目标。"
+        },
+        {
+          "id": "apply-design-principles",
+          "text": "用 Saltzer 与 Schroeder 的设计原则解释安全机制的取舍。"
+        },
+        {
+          "id": "describe-mechanisms",
+          "text": "描述身份鉴别、访问控制、最小特权、可信通道和安全审计的工作方式。"
+        },
+        {
+          "id": "map-unix",
+          "text": "把上述机制对应到 UNIX 的具体实现并识别其风险。"
+        }
+      ],
+      "misconceptions": [
+        "把 9 比特位访问控制当成能精确控制到单个用户的机制。",
+        "认为设置了访问控制就不再需要审计或可信通道。",
+        "认为超级用户拥有一切特权更方便、更安全，忽略最小特权对误操作与提权的限制。"
+      ],
+      "modules": [
+        {
+          "id": "os-security-goals",
+          "title": "操作系统安全的地位与目标",
+          "role": "problem-introduction",
+          "description": "从操作系统在系统中的位置引出四项安全目标。",
+          "outcomeRefs": [
+            "explain-os-goals"
+          ],
+          "order": 0
+        },
+        {
+          "id": "design-principles",
+          "title": "安全机制的设计原则",
+          "role": "principle-framework",
+          "description": "用八条经典原则建立评价安全机制的判据。",
+          "outcomeRefs": [
+            "apply-design-principles"
+          ],
+          "order": 1
+        },
+        {
+          "id": "hardware-mechanisms",
+          "title": "硬件安全机制",
+          "role": "mechanism-explanation",
+          "description": "存储保护、运行保护与 I/O 保护构成隔离的硬件基础。",
+          "outcomeRefs": [
+            "describe-mechanisms"
+          ],
+          "order": 2
+        },
+        {
+          "id": "identity-access-control",
+          "title": "身份鉴别与访问控制",
+          "role": "mechanism-explanation",
+          "description": "说明标识与鉴别、强制与自主访问控制及其实现结构。",
+          "outcomeRefs": [
+            "describe-mechanisms"
+          ],
+          "order": 3
+        },
+        {
+          "id": "privilege-channel-audit",
+          "title": "最小特权、可信通道与安全审计",
+          "role": "mechanism-explanation",
+          "description": "讲解权限收缩、可信交互与事后监督三类机制。",
+          "outcomeRefs": [
+            "describe-mechanisms"
+          ],
+          "order": 4
+        },
+        {
+          "id": "unix-case-and-check",
+          "title": "UNIX 实例映射与综合检查",
+          "role": "case-mapping",
+          "description": "把通用机制映射到 UNIX 实现，并用情境题检验迁移。",
+          "outcomeRefs": [
+            "describe-mechanisms",
+            "map-unix"
+          ],
+          "order": 5
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-os-goals",
+          "apply-design-principles",
+          "describe-mechanisms",
+          "map-unix"
+        ],
+        "method": "完成 UNIX 情境分析题，并说明每项改进所依据的教材机制。",
+        "successCriteria": [
+          "能准确说出操作系统安全的四项主要目标",
+          "能区分强制访问控制与自主访问控制的授权主体与安全强度",
+          "能把硬件保护、身份鉴别、访问控制、最小特权、可信通道和审计对应到 UNIX 实现",
+          "能指出 9 比特位与 SUID 的适用边界及残余风险"
+        ],
+        "exerciseBlockId": "model-exercise",
+        "summaryBlockId": "model-summary",
+        "nextPointId": "point-7-3"
+      }
+    },
+    "blocks": [
+      {
+        "id": "tb-os-position",
+        "moduleId": "os-security-goals",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "操作系统安全的地位与主要目标",
+        "markdown": "操作系统管理计算机硬件，并为上层应用软件提供接口，是计算机系统的核心。数据库系统与应用软件都运行在操作系统之上，因此操作系统安全是整个计算机系统安全的基石：操作系统不安全，数据库安全与应用安全也无从谈起。\n\n教材把操作系统安全的主要目标概括为四项：\n\n1. 依据系统安全策略对用户操作进行访问控制，防止用户对计算机资源的非法访问，如窃取、篡改和破坏；\n2. 标识系统中的用户并进行身份识别；\n3. 保证系统自身的可用性及系统数据的完整性；\n4. 监督系统运行的安全性。\n\n为实现这些目标，需要依据特定的设计原则和设计方法实现相应安全机制，从而构建安全操作系统。教材列出的关键机制包括客体重用保护、身份鉴别、访问控制、最小特权原则、可信通道和安全审计等。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-3b7b0ce9567a000a730ef5ed",
+              "blockIds": [
+                "block-000031"
+              ],
+              "headingPath": [
+                "计算机系统安全",
+                "操作系统安全"
+              ],
+              "lineStart": 4365,
+              "lineEnd": 4638,
+              "assetRefs": [
+                "parts/part-0002/images/f2fea12fd0320fc53edcc931f409f5a4617b6d72f040a7a34e2a3ebf5d41270a.jpg",
+                "parts/part-0002/images/2027ccf853c06e94d4c6d5f9f8f9a70cd4736f490fe1abc94b38ff70d054b3f9.jpg"
+              ],
+              "excerptSha256": "9beec5d31e964ae239ef685ecf3e8240d371a2cf083b8d5ac5322dace3874242"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-goal-mapping",
+        "moduleId": "os-security-goals",
+        "depth": "support",
+        "kind": "note",
+        "title": "补充：四项目标之间的关系",
+        "markdown": "这四项目标并非彼此孤立，它们分别对应信息安全的基本属性，并提出不同的机制需求。\n\n- 访问控制与身份识别共同支撑机密性和完整性：先确认“谁在请求”，再判断“能否访问”。\n- 可用性与数据完整性要求系统不仅能拒绝越权访问，还要在运行中保持服务可用、数据不被破坏。\n- 监督系统运行的安全性把视角从“事前拦截”扩展到“事中检测与事后追查”，这正是安全审计存在的原因。\n\n目标之间也会冲突：检查越严格，性能与易用性的代价越大；权限收得越紧，管理和业务中断的风险越高。因此后续的设计原则不是孤立的口号，而是用来在冲突中做取舍的判据。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-os-position"
+          ]
+        }
+      },
+      {
+        "id": "tb-design-principles",
+        "moduleId": "design-principles",
+        "depth": "core",
+        "kind": "table",
+        "title": "Saltzer 与 Schroeder 的设计原则",
+        "markdown": "J.H.Saltzer 和 M.D.Schroeder 提出，操作系统安全保护机制应符合下列设计原则。\n\n| 原则 | 核心要求 |\n|---|---|\n| 最小特权原则 | 每个用户和进程按“所需”原则只使用最小特权，把有意或无意攻击造成的损失降到最小 |\n| 机制的经济性 | 保护机制应简单、直接，并能通过形式化证明或穷举测试验证其可靠性 |\n| 开放设计原则 | 安全机制基于开放前提设计，不依赖机制本身保密，只依赖极少量关键数据（如密钥、口令）的保密，并接受公开审查 |\n| 完全检查 | 每次访问尝试都必须通过检查 |\n| 基于许可 | 对客体的访问应基于许可，默认情况为拒绝访问；主体还应识别将被访问的客体，而不识别不能被访问的客体 |\n| 多重防护 | 对敏感客体的访问应依赖多个条件，如用户识别和密钥，攻破一种安全机制也不能获得完全访问权 |\n| 最少公用机制 | 共享对象为信息流提供潜在通道，物理或逻辑隔离可减少共享风险 |\n| 易用性 | 使用简单的安全机制并提供友好的用户接口，使其更容易被用户接受 |\n\n教材强调，这些原则提出已久，但至今仍与当初一样正确；过去操作系统中出现的安全问题，大多都是由于没有遵守其中一条或多条原则引起的。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-3b7b0ce9567a000a730ef5ed",
+              "blockIds": [
+                "block-000031"
+              ],
+              "headingPath": [
+                "计算机系统安全",
+                "操作系统安全"
+              ],
+              "lineStart": 4365,
+              "lineEnd": 4638,
+              "assetRefs": [
+                "parts/part-0002/images/f2fea12fd0320fc53edcc931f409f5a4617b6d72f040a7a34e2a3ebf5d41270a.jpg",
+                "parts/part-0002/images/2027ccf853c06e94d4c6d5f9f8f9a70cd4736f490fe1abc94b38ff70d054b3f9.jpg"
+              ],
+              "excerptSha256": "9beec5d31e964ae239ef685ecf3e8240d371a2cf083b8d5ac5322dace3874242"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-principles-tension",
+        "moduleId": "design-principles",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "补充：原则之间的张力与判据",
+        "markdown": "把这些原则放在一起看，会发现它们之间存在真实张力，理解张力比背诵条目更重要。\n\n- **完全检查 vs 机制的经济性**：每一次访问都检查必然带来开销，因此实现上要把检查点收敛到系统调用等唯一入口，而不是散落在各处。\n- **开放设计 vs 密钥保密**：算法公开并不意味着没有秘密，秘密被收敛到密钥、口令等极少量关键数据上，反而降低了需要保护的面。\n- **最少公用机制 vs 易用性**：隔离越彻底，共享越少，但用户跨域协作越麻烦；工程上需要按敏感程度分级处理。\n- **基于许可 vs 最小特权**：前者规定默认拒绝的判定方向，后者规定即使允许也要给最小权限，二者共同压缩攻击面。\n\n因此评估一个机制时，应看它是否减少了可被利用的路径，而不是数它满足了几条原则。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-design-principles"
+          ]
+        }
+      },
+      {
+        "id": "tb-hardware-protection",
+        "moduleId": "hardware-mechanisms",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "硬件安全机制：存储、运行与 I/O 保护",
+        "markdown": "优秀的硬件保护机制是高效、可靠、安全的操作系统的基础。计算机硬件安全的目标是保证自身可靠性并为系统提供基本安全机制，教材把基本安全机制概括为存储保护、运行保护和 I/O 保护。\n\n**存储保护**保护用户在存储器中的数据和代码。对于内存中一次只能运行一个进程的操作系统，存储保护机制应能防止用户程序对操作系统的影响；允许多个进程同时执行的多道操作系统，还需要进一步要求存储保护机制对各进程的存储空间相互隔离。\n\n**运行保护**体现分层设计思想。运行域是基于保护环的等级式结构：最内环是安全内核，具有最高特权；外环是不具特权的用户程序。运行保护包括两部分：等级域机制保护某一环不被其外环侵入，并允许某一环内的进程有效控制和利用该环及该环以外的环；进程隔离机制保证一个进程在某个环内运行时，免遭同一环内同时运行的其他进程的破坏。\n\n**I/O 保护**中，绝大多数情况下 I/O 操作是仅由操作系统完成的一个特权操作，系统对 I/O 操作提供相应的高层系统调用，用户不需要控制 I/O 细节。最简单的访问控制方式是把 I/O 设备看作客体，对进行 I/O 操作的进程施加对设备的读、写两种访问控制。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-3b7b0ce9567a000a730ef5ed",
+              "blockIds": [
+                "block-000031"
+              ],
+              "headingPath": [
+                "计算机系统安全",
+                "操作系统安全"
+              ],
+              "lineStart": 4365,
+              "lineEnd": 4638,
+              "assetRefs": [
+                "parts/part-0002/images/f2fea12fd0320fc53edcc931f409f5a4617b6d72f040a7a34e2a3ebf5d41270a.jpg",
+                "parts/part-0002/images/2027ccf853c06e94d4c6d5f9f8f9a70cd4736f490fe1abc94b38ff70d054b3f9.jpg"
+              ],
+              "excerptSha256": "9beec5d31e964ae239ef685ecf3e8240d371a2cf083b8d5ac5322dace3874242"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-ring-example",
+        "moduleId": "hardware-mechanisms",
+        "depth": "support",
+        "kind": "example",
+        "title": "补充：用保护环理解两类越权",
+        "markdown": "用保护环可以直观理解越权访问为什么会被拦住：用户态进程要读写文件或操作设备，必须通过系统调用陷入内核，由内核在更高特权级代为完成；它没有指令可以直接改写内核数据或直接驱动设备。\n\n同一环内的进程隔离解决的是另一类问题：两个普通用户进程特权相同，但一个进程不能读写另一个进程的地址空间，否则同权限用户之间就能互相破坏。等级域机制与进程隔离机制因此分别对应“纵向越权”和“横向干扰”两种威胁。\n\n要注意硬件只提供隔离能力，具体允许谁访问什么仍由软件层的策略决定，这也解释了为什么后面还要讨论身份鉴别与访问控制。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-hardware-protection"
+          ]
+        }
+      },
+      {
+        "id": "tb-identification",
+        "moduleId": "identity-access-control",
+        "depth": "core",
+        "kind": "definition",
+        "title": "身份鉴别：标识与鉴别",
+        "markdown": "身份鉴别，即计算机系统对用户身份的标识与鉴别（Identification & Authentication，I&A）机制，用于保证只有合法用户才能进入系统，进而访问系统中的资源。\n\n- **标识**：系统标识用户的身份，并为每个用户赋予一个系统可识别的内部名称——用户标识符。用户标识符必须唯一，而且不能被伪造和篡改，以防止一个用户冒充其他用户。\n- **鉴别**：把用户和用户标识符联系在一起的过程，用以识别用户的真实身份。鉴别操作总是要求用户具有能够证明其身份的特殊信息，而且此信息应是机密的或独一无二的，任何其他用户都不能拥有。\n\n身份鉴别一般在用户登录系统时进行，常使用的鉴别机制有口令机制、智能卡和生物鉴别技术等；详细概念与具体技术参见第 5 章。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-3b7b0ce9567a000a730ef5ed",
+              "blockIds": [
+                "block-000031"
+              ],
+              "headingPath": [
+                "计算机系统安全",
+                "操作系统安全"
+              ],
+              "lineStart": 4365,
+              "lineEnd": 4638,
+              "assetRefs": [
+                "parts/part-0002/images/f2fea12fd0320fc53edcc931f409f5a4617b6d72f040a7a34e2a3ebf5d41270a.jpg",
+                "parts/part-0002/images/2027ccf853c06e94d4c6d5f9f8f9a70cd4736f490fe1abc94b38ff70d054b3f9.jpg"
+              ],
+              "excerptSha256": "9beec5d31e964ae239ef685ecf3e8240d371a2cf083b8d5ac5322dace3874242"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-access-control-models",
+        "moduleId": "identity-access-control",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "访问控制的三项任务与两类策略",
+        "markdown": "访问控制机制一般用于控制主体对客体的访问请求，包括三项任务：授权，即确定可给予哪些主体访问客体的权利；确定访问权限，在操作系统中一般是读、写、执行、删除和追加等访问方式的组合；实施访问权限控制。\n\n安全操作系统一般采取强制访问控制机制或自主访问控制机制，或者两者结合使用。\n\n**强制访问控制（MAC）**的判决不受客体拥有者单独控制，而由中央授权系统决定哪些客体可被哪些主体访问，拥有者不能改变访问权，是一种非常严格的安全机制，在军事安全中应用普遍。系统中每个进程、每个文件和每个 IPC 客体（包括消息队列、信号量集合和共享存储区）都被赋予安全属性，称为安全标签；安全标签不像自主访问控制那样可由拥有者随意改变，而由安全管理部分或操作系统按严格规则自动设置。主体访问客体时，机制根据主体安全标签和访问方式，与客体安全标签比较，从而确定是否允许访问；一旦系统判定拥有某一安全标签的主体不能访问某个客体，包括拥有者在内的任何人都不能使该主体访问它。MAC 与多级安全策略含义非常接近，但概念上包含而不限于多级安全体系。\n\n**自主访问控制（DAC）**中，客体的访问权限由客体的拥有者或已被授权控制客体访问的用户自主定义，拥有者或授权用户能够决定谁拥有访问权及内容。与 MAC 相比，DAC 为用户提供更大灵活性，但缺乏高安全等级所需的高安全性。\n\n两者结合应用时，在所有具有强制访问控制许可的主体中，只有通过自主访问控制许可的主体才能真正被允许访问该客体。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-3b7b0ce9567a000a730ef5ed",
+              "blockIds": [
+                "block-000031"
+              ],
+              "headingPath": [
+                "计算机系统安全",
+                "操作系统安全"
+              ],
+              "lineStart": 4365,
+              "lineEnd": 4638,
+              "assetRefs": [
+                "parts/part-0002/images/f2fea12fd0320fc53edcc931f409f5a4617b6d72f040a7a34e2a3ebf5d41270a.jpg",
+                "parts/part-0002/images/2027ccf853c06e94d4c6d5f9f8f9a70cd4736f490fe1abc94b38ff70d054b3f9.jpg"
+              ],
+              "excerptSha256": "9beec5d31e964ae239ef685ecf3e8240d371a2cf083b8d5ac5322dace3874242"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-access-control-implementation",
+        "moduleId": "identity-access-control",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "访问控制矩阵、ACL 与 9 比特位",
+        "markdown": "为实现完备的自主访问控制，系统要把访问控制矩阵相应的信息以某种形式保存在系统中：矩阵每一行表示一个主体，每一列表示一个受保护的客体，矩阵元素表示主体可对客体的访问模式。访问控制矩阵的效率很低，因此实际操作系统的访问控制信息主要采用基于行或基于列的表达方式。\n\n- **基于行**：在每个主体上附加该主体可访问客体的明细表，最常见的是能力表。能力表能回答“该主体能访问什么”，但一个简单的“谁能读取该文件”都要在每个用户的能力表中大量查询，因此目前利用能力表实现自主访问控制的系统并不多。\n- **基于列**：在每个客体上附加可访问它的主体明细表，最常见的是访问控制列表（ACL）。表中每项包括主体的身份和主体对该客体的访问权限。实际应用中，可访问某客体的主体很多时，访问控制列表会变得很长、效率很低，因此实际系统一般会对访问控制列表进行简化。\n\nUNIX、Linux 等操作系统实现了一种简单、常用而又有效的自主访问控制模式：在每个文件上附加有关访问控制信息的 9 比特位，分别反映文件拥有者（Owner）、与拥有者同组的用户（Group）及其他用户（Other）对该文件的访问方式，每种用户各对应读、写、执行三位。该模式简单有效，但控制粒度比较粗糙，无法精确控制某个用户对文件的访问权，例如不能指定同组的用户 A 具有读、写、执行权限，而同组的用户 B 不具备任何操作权限。\n\n因此，一些安全的操作系统（如 UNIX SVR 4.1ES）实现了访问控制列表与 9 比特位相结合的方法：ACL 只对 9 比特位无法分组的用户使用，两种自主访问控制模式共存，既保持与原 UNIX 系列操作系统的兼容性，又将用户权限控制粒度细化到系统中的单个用户。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-3b7b0ce9567a000a730ef5ed",
+              "blockIds": [
+                "block-000031"
+              ],
+              "headingPath": [
+                "计算机系统安全",
+                "操作系统安全"
+              ],
+              "lineStart": 4365,
+              "lineEnd": 4638,
+              "assetRefs": [
+                "parts/part-0002/images/f2fea12fd0320fc53edcc931f409f5a4617b6d72f040a7a34e2a3ebf5d41270a.jpg",
+                "parts/part-0002/images/2027ccf853c06e94d4c6d5f9f8f9a70cd4736f490fe1abc94b38ff70d054b3f9.jpg"
+              ],
+              "excerptSha256": "9beec5d31e964ae239ef685ecf3e8240d371a2cf083b8d5ac5322dace3874242"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-mac-dac-decision",
+        "moduleId": "identity-access-control",
+        "depth": "support",
+        "kind": "comparison",
+        "title": "补充：MAC 与 DAC 的统一对照",
+        "markdown": "教材分别给出了 MAC、DAC、访问控制矩阵、能力表、ACL 与 9 比特位，这些概念容易混在一起。可以用统一维度对照：\n\n| 维度 | 强制访问控制 MAC | 自主访问控制 DAC |\n|---|---|---|\n| 谁决定权限 | 中央授权系统，按安全标签和规则判定 | 客体拥有者或被授权用户 |\n| 拥有者能否改变 | 不能 | 能 |\n| 灵活性 | 低 | 高 |\n| 安全强度 | 高，适合高安全等级与军事场景 | 较低，难以满足高安全等级 |\n| 典型实现 | 安全标签、多级安全策略 | 访问控制矩阵、能力表、ACL、9 比特位 |\n\n矩阵是统一的概念模型，能力表是“按行”存储，ACL 是“按列”存储，9 比特位则是 ACL 的极端简化形式。它们回答的是同一个问题：某个主体能否以某种方式访问某个客体。\n\nMAC 与 DAC 组合时，判定不是“二选一”，而是两个许可都通过才允许：先由中央策略确认主体在强制访问控制下可以访问，再由拥有者设定的权限确认可以访问。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-access-control-models",
+            "tb-access-control-implementation"
+          ]
+        }
+      },
+      {
+        "id": "tb-least-privilege",
+        "moduleId": "privilege-channel-audit",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "最小特权原则与超级用户特权细分",
+        "markdown": "为了保证操作系统的正常运行，系统中的某些特权进程需要具有一些可违反系统安全策略的操作能力；一般定义一个特权就是一种可违反系统安全策略的操作能力。\n\n在目前多数流行的多用户操作系统中，超级用户一般具有所有特权，普通用户不具有任何特权，一个进程要么具有所有特权，要么不具有任何特权。这种特权管理方式便于系统维护和配置，但不利于系统安全：一旦超级用户被冒充或其口令丢失，将会造成极大损失；超级用户的误操作也是极大的安全隐患。因此高安全性的操作系统必须实现最小特权原则。\n\n最小特权原则的基本思想是：系统中每一个主体只能拥有与其操作相符的必需的最小特权集，系统不应给用户超过其执行任务所需特权以外的特权，从而减少由于特权用户口令丢失或盗用、恶意软件非法利用特权程序、特权用户误操作等因素引起的损失。\n\n一种典型的超级用户特权细分方案如下：\n\n| 角色 | 职责 |\n|---|---|\n| 系统安全管理员 | 对系统资源和应用定义安全级别，定义用户和自主访问控制的用户组，为用户赋予安全级别，限制隐蔽通道活动的机制等 |\n| 安全审计员 | 负责安全审计系统的控制，与系统安全管理员形成“检查平衡”：安全管理员负责实施安全策略，安全审计员控制审计信息并审核策略是否被正确实施 |\n| 操作员 | 完成常规的、非关键的安全操作，不能进行影响安全级的操作 |\n| 安全操作员 | 完成与操作员类似的日常例行活动，但其中一些活动对安全性是关键的，如安全级定义 |\n| 网络管理员 | 负责所有网络服务及通信的管理 |\n\n这里隐蔽通道是指系统安全策略传送信息的通信信道，这些信道通常由共享资源和执行时间等间接形成。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-3b7b0ce9567a000a730ef5ed",
+              "blockIds": [
+                "block-000031"
+              ],
+              "headingPath": [
+                "计算机系统安全",
+                "操作系统安全"
+              ],
+              "lineStart": 4365,
+              "lineEnd": 4638,
+              "assetRefs": [
+                "parts/part-0002/images/f2fea12fd0320fc53edcc931f409f5a4617b6d72f040a7a34e2a3ebf5d41270a.jpg",
+                "parts/part-0002/images/2027ccf853c06e94d4c6d5f9f8f9a70cd4736f490fe1abc94b38ff70d054b3f9.jpg"
+              ],
+              "excerptSha256": "9beec5d31e964ae239ef685ecf3e8240d371a2cf083b8d5ac5322dace3874242"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-trusted-path",
+        "moduleId": "privilege-channel-audit",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "可信通道与安全提示键",
+        "markdown": "根据安全操作系统的一般设计思想，具体实施安全策略的软硬件构成安全内核；用户是与安全周界外部的、不可信的中间应用层及操作系统交互的。但用户登录、定义用户的安全属性、改变文件的安全级别等安全关键性操作，用户必须能够确认自己是在与安全内核进行交互，而不是与一个特洛伊木马程序打交道。这就需要一种保障用户和安全内核之间通信的安全机制，即可信通道。\n\n可信通道机制即终端人员能借以直接与可信计算基通信的一种机制。该机制只能由有关终端操作人员或可信计算基启动，并且不能被不可信软件模拟。\n\nLinux 对用户建立可信通道的一种常见方案基于安全提示键（Security Attention Key，SAK）实现。安全提示键是由终端驱动程序检测到的一个击键的特殊组合，每当系统识别到用户在一个终端上输入安全提示键，便会终止对应到该终端的所有用户进程，启动可信的会话过程，从而保证用户能够看到安全内核提供的真正的登录提示，防止中间的不可信软件窃取用户口令。X86 平台下 Linux 的安全提示键为 Alt+SysRq+K，Windows 操作系统的安全提示键则为 Ctrl+Alt+Del。\n\n教材同时说明：随着攻击技术的提高，用安全提示键建立可信通道的方法本身是否能有保障是至关重要的；但无论如何，它在一些场景下能有效降低攻击风险，甚至能杜绝某些类别的攻击，作用很大。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-3b7b0ce9567a000a730ef5ed",
+              "blockIds": [
+                "block-000031"
+              ],
+              "headingPath": [
+                "计算机系统安全",
+                "操作系统安全"
+              ],
+              "lineStart": 4365,
+              "lineEnd": 4638,
+              "assetRefs": [
+                "parts/part-0002/images/f2fea12fd0320fc53edcc931f409f5a4617b6d72f040a7a34e2a3ebf5d41270a.jpg",
+                "parts/part-0002/images/2027ccf853c06e94d4c6d5f9f8f9a70cd4736f490fe1abc94b38ff70d054b3f9.jpg"
+              ],
+              "excerptSha256": "9beec5d31e964ae239ef685ecf3e8240d371a2cf083b8d5ac5322dace3874242"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-audit-purpose",
+        "moduleId": "privilege-channel-audit",
+        "depth": "core",
+        "kind": "definition",
+        "title": "安全审计的目的与 TCSEC 要求",
+        "markdown": "一个系统的安全审计是对系统中有关安全的活动进行记录、检查或审核。安全审计的主要目的是检测进而阻止非法用户对计算机系统的入侵行为，以及合法用户的误操作。安全审计主要作为一种事后追查的手段来保证系统的安全：它对涉及安全的关键操作进行完整记录，为安全事故发生后事故原因、责任人的追查定位以及正确地进行实时处理提供详细、可靠的依据和支持。\n\n安全审计也可以与实时检测和报警功能相结合，以审计日志为检测和报警的数据源，从而能够实时发现违反系统安全策略的恶意操作或涉及系统安全的重要操作，及时向系统安全管理员发送报警信息。\n\n安全审计是操作系统安全的一个重要方面，安全操作系统都要求用审计方法监视安全相关的活动。美国国防部颁布的 TCSEC 明确要求：可信计算基必须向授权人员提供一种能力，以便对访问、生成或泄露秘密或敏感信息的任何活动进行审计；审计数据必须有足够细的粒度，以支持对一个特定个体已发生的动作或代表该个体发生的动作进行追踪。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-3b7b0ce9567a000a730ef5ed",
+              "blockIds": [
+                "block-000031"
+              ],
+              "headingPath": [
+                "计算机系统安全",
+                "操作系统安全"
+              ],
+              "lineStart": 4365,
+              "lineEnd": 4638,
+              "assetRefs": [
+                "parts/part-0002/images/f2fea12fd0320fc53edcc931f409f5a4617b6d72f040a7a34e2a3ebf5d41270a.jpg",
+                "parts/part-0002/images/2027ccf853c06e94d4c6d5f9f8f9a70cd4736f490fe1abc94b38ff70d054b3f9.jpg"
+              ],
+              "excerptSha256": "9beec5d31e964ae239ef685ecf3e8240d371a2cf083b8d5ac5322dace3874242"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-audit-implementation",
+        "moduleId": "privilege-channel-audit",
+        "depth": "core",
+        "kind": "procedure",
+        "title": "审计事件、审计记录与实现流程",
+        "markdown": "安全审计机制的实现一般是一个独立的过程，应与系统其他功能相隔离；同时要求操作系统必须能够生成、维护及保护审计过程，使其免遭修改、非法访问及毁坏。\n\n**审计事件**是安全审计机制最基本的单位。系统将所有要求审计或可以审计的用户动作归纳成一个个可区分、可识别、可标识的用户行为和可记录的审计事件，一般可分为注册事件、使用系统事件和利用隐蔽通道的事件 3 大类，具体包括用户身份鉴别机制的使用、把客体引入用户地址空间或从地址空间删除客体、特权用户所发生的动作以及利用隐蔽通道的事件。\n\n**审计记录**一般包括如下信息：事件的日期和时间、代表正在进行事件的主体的唯一标识符、事件的类型、事件的成功与失败等。**审计日志**是存放审计记录的二进制码结构文件，每次审计进程开启后，都会按照设定好的路径和命名规则产生一个新的日志文件。\n\n实现方式上，一般在用户程序和操作系统的唯一接口——系统调用上设置审计点，从而对安全内核外部的所有使用内核服务的事件进行审计；安全内核内部的特权命令也必须设置审计点。内核审计进程对审计事件产生审计记录，并完成写入循环缓冲区、写入磁盘文件、归档等操作。审计机制还应提供灵活的选择手段，使审计员可以开启或关闭审计机制、增加或减少审计事件类型以及修改审计参数。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-3b7b0ce9567a000a730ef5ed",
+              "blockIds": [
+                "block-000031"
+              ],
+              "headingPath": [
+                "计算机系统安全",
+                "操作系统安全"
+              ],
+              "lineStart": 4365,
+              "lineEnd": 4638,
+              "assetRefs": [
+                "parts/part-0002/images/f2fea12fd0320fc53edcc931f409f5a4617b6d72f040a7a34e2a3ebf5d41270a.jpg",
+                "parts/part-0002/images/2027ccf853c06e94d4c6d5f9f8f9a70cd4736f490fe1abc94b38ff70d054b3f9.jpg"
+              ],
+              "excerptSha256": "9beec5d31e964ae239ef685ecf3e8240d371a2cf083b8d5ac5322dace3874242"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-audit-loop",
+        "moduleId": "privilege-channel-audit",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "补充：审计从事件到证据的链条",
+        "markdown": "把审计机制串起来看，它构成一条从事件到证据、再到处置的链条：\n\n1. **采集**：系统调用与内核特权命令上的审计点捕获安全相关事件；\n2. **成记录**：内核审计进程把事件整理为含时间、主体、类型、成功与否的审计记录；\n3. **落地**：记录先写入循环缓冲区，再写入磁盘文件并归档，避免高频事件丢失或阻塞业务；\n4. **使用**：审计员按需开启审计、增减事件类型，把日志用于事后追查，或作为实时检测与报警的数据源。\n\n这条链条也揭示了审计的边界。它本质上是事后手段，不能替代事前的访问控制；日志本身是高价值目标，必须与系统其他功能隔离并防止篡改；审计粒度越细，存储与性能开销越大。因此审计通常与最小特权、可信通道配合：前者限制攻击者能做什么，后者保证审计配置与查看通道不被冒充。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-audit-purpose",
+            "tb-audit-implementation"
+          ]
+        }
+      },
+      {
+        "id": "tb-unix-core",
+        "moduleId": "unix-case-and-check",
+        "depth": "core",
+        "kind": "table",
+        "title": "UNIX 的运行保护、身份鉴别、访问控制与最小特权",
+        "markdown": "教材以 UNIX 为例介绍安全机制的具体实现。UNIX 是多用户多任务操作系统，基本功能是防止使用同一操作系统的不同用户之间的相互干扰。\n\n| 机制 | UNIX 中的实现 |\n|---|---|\n| 运行保护 | UNIX 具有核心态和用户态两个执行态：运行内核中程序的进程处于核心态，运行内核外程序的进程处于用户态；系统保证用户态进程只能访问自己的指令和数据，不能访问内核和其他进程的指令和数据，特权指令只能在核心态执行；系统调用是用户程序进入内核的唯一入口，进入内核后进程便完全与用户隔离 |\n| 身份鉴别 | 为每个用户分配唯一标识号 UID，每个用户可属于一个或多个用户组，组由 GID 唯一标识；root 的 UID 与 root 组的 GID 均为 0；采用口令机制，用户信息存于 /etc/passwd，加密口令也可能存于 /etc/shadow；登录时用 crypt() 加密输入口令并与存储的密文比较，匹配则身份合法 |\n| 访问控制 | 在文件系统中实现，采取 9 比特位模式：每个文件的 9 比特位分为 3 组，分别指出拥有者、同组用户和其他用户的访问权限，权限类型为允许读、允许写和允许执行；ls 列出权限，chmod 修改权限，umask 控制新建文件权限 |\n| 最小特权 | UNIX 最初没有实现最小特权，超级用户拥有全部特权；基于 UNIX 的安全操作系统如 UNIX SVR4.1ES 实现了最小特权原则，降低了超级用户口令被破解或误操作带来的风险 |\n\n教材还说明了 SUID 与 SGID 特殊权限位。进程执行时被赋予 4 个编号：实际 UID、有效 UID、实际 GID 和有效 GID。实际 UID 与实际 GID 标识可执行文件的真实隶属用户及用户组，有效 UID 与有效 GID 标识正在运行该进程的用户及用户组，用于系统确认进程对文件的访问许可。设置 SUID 位后，进程的有效 UID 为该可执行文件所有者的 UID，而不是执行该文件的用户的 UID，因此由该程序创建的进程都具有与该程序所有者相同的访问许可；SGID 与有效 GID 之间具有相似关系。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-3b7b0ce9567a000a730ef5ed",
+              "blockIds": [
+                "block-000031"
+              ],
+              "headingPath": [
+                "计算机系统安全",
+                "操作系统安全"
+              ],
+              "lineStart": 4365,
+              "lineEnd": 4638,
+              "assetRefs": [
+                "parts/part-0002/images/f2fea12fd0320fc53edcc931f409f5a4617b6d72f040a7a34e2a3ebf5d41270a.jpg",
+                "parts/part-0002/images/2027ccf853c06e94d4c6d5f9f8f9a70cd4736f490fe1abc94b38ff70d054b3f9.jpg"
+              ],
+              "excerptSha256": "9beec5d31e964ae239ef685ecf3e8240d371a2cf083b8d5ac5322dace3874242"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-suid-warning",
+        "moduleId": "unix-case-and-check",
+        "depth": "support",
+        "kind": "warning",
+        "title": "补充：SUID 是最小特权的双刃剑",
+        "markdown": "SUID 是 UNIX 中把最小特权原则“反向使用”的典型例子，也是最容易被忽视的提权面。\n\n以 passwd 程序为例：普通用户需要修改自己的口令，但不能拥有直接改写 /etc/passwd 的权限，否则就能修改别人的口令。设置 SUID 后，passwd 进程以文件所有者（通常是 root）的有效 UID 运行，从而只完成口令修改这一件事，用户本身并未获得 root 的登录权限。\n\n风险在于：只要 SUID 程序存在缓冲区溢出、命令注入或配置错误，攻击者就可能借它获得文件所有者的权限。因此应按最小特权原则审查系统：尽量减少 SUID/SGID 程序，只保留确有必要的程序，并通过审计记录其调用；对确实需要高权限的操作，优先拆分为只完成单一任务的受控程序，而不是给整个 shell 提权。\n\n同样地，9 比特位无法区分同组用户，若业务需要更细粒度，应采用 ACL 与 9 比特位结合的方案，而不是通过扩大组权限来绕过限制。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-unix-core"
+          ]
+        }
+      },
+      {
+        "id": "tb-unix-audit-network",
+        "moduleId": "unix-case-and-check",
+        "depth": "core",
+        "kind": "table",
+        "title": "UNIX 的安全审计与网络访问控制",
+        "markdown": "UNIX 的安全审计机制监控系统中发生的安全关键事件，以保证安全机制正确工作并及时对系统异常情况进行报警。教材列出的审计日志主要包括：\n\n| 日志 | 记录内容 |\n|---|---|\n| acct 或 pacct | 每个用户使用过的命令历史列表 |\n| lastlog | 每个用户最后一次成功登录的时间和最后一次登录失败的时间 |\n| loginlog | 失败的登录尝试记录 |\n| messages | 输出到系统主控台以及由 syslog 系统服务产生的信息 |\n| sulog | su 命令的使用情况 |\n| utmp 或 utmpx | 当前登录的每个用户 |\n| wtmp 或 wtmpx | 每一次用户登录和注销的历史信息，以及系统关闭和启动的信息 |\n\n大部分版本的 UNIX 操作系统都具备安全审计服务程序 syslogd，可实现灵活配置和集中式安全审计和管理；当前大部分 UNIX 实现的安全审计机制达到 TCSEC 的 C2 级安全审计标准。\n\n网络安全性方面，UNIX 通过以下配置文件选择性地允许用户和主机与其他主机之间的网络连接：/etc/inetd.conf 控制系统提供哪些网络服务；/etc/services 罗列各种网络服务的端口号、协议和对应服务名称；/etc/hosts.allow 与 /etc/hosts.deny 控制哪些 IP 地址被禁止或允许登录。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-3b7b0ce9567a000a730ef5ed",
+              "blockIds": [
+                "block-000031"
+              ],
+              "headingPath": [
+                "计算机系统安全",
+                "操作系统安全"
+              ],
+              "lineStart": 4365,
+              "lineEnd": 4638,
+              "assetRefs": [
+                "parts/part-0002/images/f2fea12fd0320fc53edcc931f409f5a4617b6d72f040a7a34e2a3ebf5d41270a.jpg",
+                "parts/part-0002/images/2027ccf853c06e94d4c6d5f9f8f9a70cd4736f490fe1abc94b38ff70d054b3f9.jpg"
+              ],
+              "excerptSha256": "9beec5d31e964ae239ef685ecf3e8240d371a2cf083b8d5ac5322dace3874242"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-summary",
+        "moduleId": "unix-case-and-check",
+        "depth": "support",
+        "kind": "summary",
+        "title": "小结：操作系统安全的机制层次",
+        "markdown": "回到整体，操作系统安全可以按“基础—身份—授权—控权—通道—监督”的层次来记：\n\n| 层次 | 机制 | 回答的问题 |\n|---|---|---|\n| 硬件基础 | 存储保护、运行保护（保护环与进程隔离）、I/O 保护 | 进程能不能碰别人的内存、内核和设备 |\n| 身份 | 标识与鉴别（口令、智能卡、生物特征） | 你是谁 |\n| 授权 | 访问控制矩阵、能力表、ACL、9 比特位 | 你能对哪个客体做什么 |\n| 策略强度 | 强制访问控制与自主访问控制 | 权限由谁决定、有多严格 |\n| 特权管理 | 最小特权原则与角色细分 | 即使被授权，是否只拿到必需权限 |\n| 可信交互 | 可信通道（安全提示键） | 你是在和安全内核说话，还是在和木马说话 |\n| 监督追溯 | 安全审计（审计点、审计记录、审计日志） | 发生过什么、能否追查与报警 |\n\nSaltzer 与 Schroeder 的设计原则贯穿各层：完全检查保证每次访问都过判定，基于许可保证默认拒绝，多重防护与最少公用机制压缩单点失守后的影响，机制的经济性与易用性约束方案能否真正落地。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-design-principles",
+            "tb-hardware-protection",
+            "tb-identification",
+            "tb-access-control-models",
+            "tb-least-privilege",
+            "tb-trusted-path",
+            "tb-audit-purpose",
+            "tb-unix-core",
+            "tb-unix-audit-network"
+          ]
+        }
+      },
+      {
+        "id": "model-exercise",
+        "moduleId": "unix-case-and-check",
+        "depth": "advanced",
+        "kind": "exercise",
+        "title": "综合练习：为共享服务器补上安全机制",
+        "markdown": "**情境**：某实验室的 UNIX 服务器上，三个研究组共用一个数据目录。管理员发现：同组学生可以读取组内所有文件，即使其中一些文件只应给项目负责人看；一个用于批量转换文件的工具被设置了 SUID root；系统只保留默认登录日志，事故发生后无法还原谁在何时修改了关键配置。\n\n**任务**：\n\n1. 指出上述现象分别暴露了哪一项机制或原则的不足；\n2. 给出至少三项改进措施，并说明每项措施依据的教材机制；\n3. 说明改进后仍可能存在的一项残余风险及相应的监测手段。\n\n**参考要点**：9 比特位粒度不足，应使用 ACL 细化到单个用户；SUID root 违反最小特权，应移除不必要的 SUID，或拆分为只完成单一任务的受控程序；审计事件与审计日志不足，应在系统调用和内核特权命令上设置审计点、保留足够的日志类型并保护日志完整性。残余风险可能来自日志被篡改或审计粒度不足，需要把日志与系统其他功能隔离并配合实时检测报警。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "model-summary"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "mac-dac-check",
+        "type": "formative-check",
+        "anchorBlockId": "model-mac-dac-decision",
+        "moduleId": "identity-access-control",
+        "depth": "core",
+        "outcomeRefs": [
+          "describe-mechanisms"
+        ],
+        "title": "判定 MAC 与 DAC 的组合结果",
+        "learningPurpose": "检查学习者能否把强制访问控制与自主访问控制的判定顺序应用到具体访问请求。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "tb-access-control-models",
+            "tb-access-control-implementation"
+          ]
+        },
+        "config": {
+          "prompt": "某主体在强制访问控制下被允许读取文件 F，但文件拥有者没有在自主访问控制中授予它读权限。该主体最终能否读取 F？",
+          "options": [
+            "能，因为强制访问控制的优先级更高",
+            "不能，因为强制访问控制与自主访问控制必须同时许可",
+            "能，因为文件拥有者的权限可以被中央授权覆盖"
+          ]
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "若当前环境不支持交互，请用文字回答：某主体通过了强制访问控制检查，但未获得自主访问控制许可时，访问请求应被允许还是拒绝？并说明教材中两种机制结合应用时的判定规则。"
+        }
+      }
+    ]
+  },
+  "subtitle": "计算机系统安全",
+  "clusterId": "chapter-7",
+  "clusterIds": [
+    "chapter-7"
+  ],
+  "role": "branch",
+  "related": [],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-3b7b0ce9567a000a730ef5ed",
+      "blockIds": [
+        "block-000031"
+      ],
+      "headingPath": [
+        "计算机系统安全",
+        "操作系统安全"
+      ],
+      "lineStart": 4365,
+      "lineEnd": 4638,
+      "assetRefs": [
+        "parts/part-0002/images/f2fea12fd0320fc53edcc931f409f5a4617b6d72f040a7a34e2a3ebf5d41270a.jpg",
+        "parts/part-0002/images/2027ccf853c06e94d4c6d5f9f8f9a70cd4736f490fe1abc94b38ff70d054b3f9.jpg"
+      ],
+      "excerptSha256": "9beec5d31e964ae239ef685ecf3e8240d371a2cf083b8d5ac5322dace3874242"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    1189,
+    1732
+  ],
+  "scale": 0.96
+}

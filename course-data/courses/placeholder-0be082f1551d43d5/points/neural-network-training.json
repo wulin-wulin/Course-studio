@@ -1,0 +1,545 @@
+{
+  "id": "neural-network-training",
+  "title": "误差逆传播与优化算法",
+  "shortSummary": "说明误差逆传播如何计算梯度并更新权重，以及梯度下降和局部极小问题。",
+  "keyTerms": [
+    "误差逆传播",
+    "梯度下降",
+    "参数更新",
+    "局部极小"
+  ],
+  "animationType": "backpropTraining",
+  "animationSuggestion": "逐轮显示前向信号、输出误差、反传的梯度项与参数更新箭头，并同步绘制误差下降曲线，允许重播从同一初始参数重新开始。",
+  "difficulty": "进阶",
+  "importance": 0.95,
+  "prerequisites": [
+    "neural-network-basics"
+  ],
+  "origin": "llm-extension",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "quantitative-derivation",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "按教材符号与推导顺序保留 BP 的公式与更新规则，围绕“为什么反传、怎么算、为何会停在局部极小”重排讲解，并补充数值算例、对比表与诊断练习。",
+      "estimatedMinutes": 30,
+      "outcomes": [
+        {
+          "id": "explain-bp-idea",
+          "text": "解释误差逆传播为何需要反向传递误差，以及它如何用链式法则得到各层参数的梯度。"
+        },
+        {
+          "id": "apply-gradient-update",
+          "text": "依据 g_j、e_h 与学习率计算连接权和阈值的更新方向与幅度。"
+        },
+        {
+          "id": "execute-bp-loop",
+          "text": "描述标准 BP 的单样本迭代流程与停止条件，并区分标准 BP 与累积 BP 的更新频率差异。"
+        },
+        {
+          "id": "diagnose-local-minimum",
+          "text": "判断训练为何停在局部极小，并选择合适的跳出策略。"
+        }
+      ],
+      "misconceptions": [
+        "把误差逆传播理解为信号在网络中向后流动，实际上反传的只是误差的梯度信息，前馈网络拓扑本身没有回路。",
+        "认为训练误差降为零或梯度为零就代表找到全局最小，实际上梯度为零只能说明当前点是局部极小。",
+        "认为学习率越大收敛越快，实际上过大的步长会让参数在极小点两侧振荡甚至发散。"
+      ],
+      "modules": [
+        {
+          "id": "problem-and-variables",
+          "title": "问题来源与参数规模",
+          "role": "motivation",
+          "description": "说明多层网络为何需要比感知机更强的学习算法，并给出 BP 的符号与参数个数。",
+          "outcomeRefs": [
+            "explain-bp-idea"
+          ],
+          "order": 0
+        },
+        {
+          "id": "forward-and-error",
+          "title": "前向计算与误差度量",
+          "role": "setup",
+          "description": "按教材公式建立前向输出与均方误差，并理清变量维度。",
+          "outcomeRefs": [
+            "explain-bp-idea",
+            "apply-gradient-update"
+          ],
+          "order": 1
+        },
+        {
+          "id": "gradient-derivation",
+          "title": "链式法则与梯度推导",
+          "role": "worked-example",
+          "description": "推导 g_j、e_h 与四条更新规则，并用数值算例与学习率讨论落地。",
+          "outcomeRefs": [
+            "apply-gradient-update"
+          ],
+          "order": 2
+        },
+        {
+          "id": "training-loop",
+          "title": "算法流程与标准/累积 BP",
+          "role": "procedure",
+          "description": "给出前向—反传—更新的迭代流程、停止条件与两种更新策略的取舍。",
+          "outcomeRefs": [
+            "execute-bp-loop"
+          ],
+          "order": 3
+        },
+        {
+          "id": "local-minima",
+          "title": "局部极小诊断与跳出策略",
+          "role": "diagnosis",
+          "description": "按症状、假设、证据、定位、修复组织局部极小问题与启发式策略。",
+          "outcomeRefs": [
+            "diagnose-local-minimum"
+          ],
+          "order": 4
+        },
+        {
+          "id": "check-and-bridge",
+          "title": "达成检查与下一点桥接",
+          "role": "assessment",
+          "description": "用自测题检验更新计算、学习率与局部极小判断，并桥接到卷积网络。",
+          "outcomeRefs": [
+            "apply-gradient-update",
+            "execute-bp-loop",
+            "diagnose-local-minimum"
+          ],
+          "order": 5
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-bp-idea",
+          "apply-gradient-update",
+          "execute-bp-loop",
+          "diagnose-local-minimum"
+        ],
+        "method": "完成三道自测题并写出每步依据，能分别说明更新方向、学习率影响与局部极小判断。",
+        "successCriteria": [
+          "能用链式法则说明 g_j 与 e_h 的来源",
+          "能正确计算一次参数更新的符号与数值",
+          "能区分标准 BP 与累积 BP 的更新频率",
+          "能说明梯度为零与全局最小的关系"
+        ],
+        "exerciseBlockId": "model-check-practice",
+        "summaryBlockId": "model-summary",
+        "nextPointId": "convolutional-neural-network"
+      }
+    },
+    "blocks": [
+      {
+        "id": "tb-bp-overview",
+        "moduleId": "problem-and-variables",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材：BP 算法定位与参数规模",
+        "markdown": "教材把误差逆传播（error BackPropagation，BP）定位为训练多层前馈网络最杰出的学习算法。给定训练集 $D=\\{(\\boldsymbol{x}_1,\\boldsymbol{y}_1),\\dots,(\\boldsymbol{x}_m,\\boldsymbol{y}_m)\\}$，其中 $\\boldsymbol{x}_i\\in\\mathbb{R}^d$、$\\boldsymbol{y}_i\\in\\mathbb{R}^l$，一个含 $d$ 个输入神经元、$l$ 个输出神经元、$q$ 个隐层神经元的网络需要确定 $(d+l+1)q+l$ 个参数：输入层到隐层的 $d\\times q$ 个权值 $v_{ih}$、隐层到输出层的 $q\\times l$ 个权值 $w_{hj}$、$q$ 个隐层阈值 $\\gamma_h$ 和 $l$ 个输出层阈值 $\\theta_j$。\n\n神经网络的学习过程就是根据训练数据调整这些连接权与阈值，网络“学”到的东西蕴涵在连接权与阈值中。而单层感知机的更新规则无法训练多层网络，这正是 BP 要解决的问题。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000068"
+              ],
+              "headingPath": [
+                "误差逆传播算法"
+              ],
+              "lineStart": 2209,
+              "lineEnd": 2380,
+              "assetRefs": [
+                "parts/part-0002/images/ebbc04907614e1378f4a2fab821b20fa5632bd20c38b01a13af4b93fd622905e.jpg",
+                "parts/part-0002/images/3272a240b2abc846ca52f117450e8e84b81d77a98e73fac99b13a70d64debb78.jpg",
+                "parts/part-0002/images/aae1500acf581787dfa061f710c1a68a0b951d88cc9a2e1ee8647d8fe8af8008.jpg",
+                "parts/part-0002/images/bce7cc683eb88d758705882f4b1aae78572c26f6af0b85c8c037e37d63dc28f8.jpg",
+                "parts/part-0002/images/bb14dc9801f71dc42c7bca54a5ec97279b804d3bb92015534a31108964ca5732.jpg",
+                "parts/part-0002/images/c299a579cea6247baa1b27c74a30922f07da05e796356f72c171149166c99cd8.jpg",
+                "parts/part-0002/images/b96857291d2572fb37ac2184b01e01342c9b5d2d2c79d8080f61a6a8a4e9e27b.jpg"
+              ],
+              "excerptSha256": "4a94e7e8e36a0dbd72ec8f35e1d0a61286453b64b0ded73e115c0217db084e62"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-why-backprop",
+        "moduleId": "problem-and-variables",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "补充：为什么必须把误差“逆传”",
+        "markdown": "单层感知机只有一层功能神经元，更新规则可以直接由输出误差驱动。多层网络不同：隐层输出 $b_h$ 不直接对应任何监督信号，不能像输出层那样用 $(y_j-\\hat{y}_j)$ 直接更新它的入边 $v_{ih}$。\n\nBP 的思路是先算输出层每个神经元的误差项，再借助链式法则按连接权把它“分摊”回隐层神经元，得到隐层误差项，使所有参数都获得可计算的梯度方向。可以把它想成一次责任回溯：先看输出端偏差中有多少来自哪条 $w_{hj}$，再由这些贡献反推每个隐层神经元应负多少责任。注意反传的只是梯度信息，前馈网络的拓扑结构始终没有回路。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-bp-overview"
+          ]
+        }
+      },
+      {
+        "id": "tb-forward-error",
+        "moduleId": "forward-and-error",
+        "depth": "core",
+        "kind": "formula",
+        "title": "教材：前向输出与均方误差",
+        "markdown": "按教材符号，隐层第 $h$ 个神经元收到的输入是 $\\alpha_h=\\sum_{i=1}^{d} v_{ih}x_i$，其输出为 $b_h=f(\\alpha_h-\\gamma_h)$；输出层第 $j$ 个神经元收到的输入是 $\\beta_j=\\sum_{h=1}^{q} w_{hj}b_h$，网络输出为\n\n$$\\hat{y}_j^k=f(\\beta_j-\\theta_j).$$\n\n对训练例 $(\\boldsymbol{x}_k,\\boldsymbol{y}_k)$，用均方误差度量单个样本的偏差：\n\n$$E_k=\\frac{1}{2}\\sum_{j=1}^{l}\\left(\\hat{y}_j^k-y_j^k\\right)^2.$$\n\n系数 $\\frac{1}{2}$ 只是为了让后续求导更方便，不改变极小点的位置。BP 的最终目标是最小化训练集上的累积误差 $E=\\frac{1}{m}\\sum_{k=1}^{m}E_k$。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000068"
+              ],
+              "headingPath": [
+                "误差逆传播算法"
+              ],
+              "lineStart": 2209,
+              "lineEnd": 2380,
+              "assetRefs": [
+                "parts/part-0002/images/ebbc04907614e1378f4a2fab821b20fa5632bd20c38b01a13af4b93fd622905e.jpg",
+                "parts/part-0002/images/3272a240b2abc846ca52f117450e8e84b81d77a98e73fac99b13a70d64debb78.jpg",
+                "parts/part-0002/images/aae1500acf581787dfa061f710c1a68a0b951d88cc9a2e1ee8647d8fe8af8008.jpg",
+                "parts/part-0002/images/bce7cc683eb88d758705882f4b1aae78572c26f6af0b85c8c037e37d63dc28f8.jpg",
+                "parts/part-0002/images/bb14dc9801f71dc42c7bca54a5ec97279b804d3bb92015534a31108964ca5732.jpg",
+                "parts/part-0002/images/c299a579cea6247baa1b27c74a30922f07da05e796356f72c171149166c99cd8.jpg",
+                "parts/part-0002/images/b96857291d2572fb37ac2184b01e01342c9b5d2d2c79d8080f61a6a8a4e9e27b.jpg"
+              ],
+              "excerptSha256": "4a94e7e8e36a0dbd72ec8f35e1d0a61286453b64b0ded73e115c0217db084e62"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-variable-map",
+        "moduleId": "forward-and-error",
+        "depth": "support",
+        "kind": "table",
+        "title": "补充：变量与维度对照",
+        "markdown": "读公式前先把变量与维度对齐，可以避免张冠李戴：\n\n| 符号 | 含义 | 规模 |\n|---|---|---|\n| $x_i$ | 输入层第 $i$ 个神经元的输入 | $d$ |\n| $v_{ih}$ | 输入层 $i$ 到隐层 $h$ 的连接权 | $d\\times q$ |\n| $\\alpha_h,\\ b_h$ | 隐层 $h$ 的净输入与输出 | $q$ |\n| $w_{hj}$ | 隐层 $h$ 到输出层 $j$ 的连接权 | $q\\times l$ |\n| $\\beta_j,\\ \\hat{y}_j$ | 输出层 $j$ 的净输入与输出 | $l$ |\n| $\\gamma_h,\\ \\theta_j$ | 隐层阈值与输出层阈值 | $q$ 与 $l$ |\n\n两点容易出错：$b_h$ 是隐层输出而不是输入；阈值以减法形式进入净输入，所以后续更新式中它与同层权重的符号相反。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-forward-error"
+          ]
+        }
+      },
+      {
+        "id": "tb-chain-gradient",
+        "moduleId": "gradient-derivation",
+        "depth": "core",
+        "kind": "formula",
+        "title": "教材：链式法则与四条更新规则",
+        "markdown": "BP 基于梯度下降，对任意参数 $v$ 采用 $v\\leftarrow v+\\Delta v$，其中 $\\Delta v=-\\eta\\,\\partial E_k/\\partial v$，$\\eta$ 为学习率。以 $w_{hj}$ 为例，它先影响 $\\beta_j$，再影响 $\\hat{y}_j^k$，最后影响 $E_k$，由链式法则\n\n$$\\frac{\\partial E_k}{\\partial w_{hj}}=\\frac{\\partial E_k}{\\partial \\hat{y}_j^k}\\cdot\\frac{\\partial \\hat{y}_j^k}{\\partial \\beta_j}\\cdot\\frac{\\partial \\beta_j}{\\partial w_{hj}}.$$\n\n由 $\\partial\\beta_j/\\partial w_{hj}=b_h$ 和 Sigmoid 的导数性质 $f'(x)=f(x)(1-f(x))$，定义输出层梯度项\n\n$$g_j=\\hat{y}_j^k\\left(1-\\hat{y}_j^k\\right)\\left(y_j^k-\\hat{y}_j^k\\right),$$\n\n于是得到四条更新规则：\n\n$$\\Delta w_{hj}=\\eta g_j b_h,\\qquad \\Delta\\theta_j=-\\eta g_j,$$\n\n$$\\Delta v_{ih}=\\eta e_h x_i,\\qquad \\Delta\\gamma_h=-\\eta e_h,$$\n\n其中隐层梯度项为\n\n$$e_h=b_h(1-b_h)\\sum_{j=1}^{l}w_{hj}g_j.$$\n\n学习率 $\\eta\\in(0,1)$，常取 $0.1$：太大容易振荡，太小收敛又过慢；必要时可对式 $(5.11)(5.12)$ 使用 $\\eta_1$、对式 $(5.13)(5.14)$ 使用 $\\eta_2$。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000068"
+              ],
+              "headingPath": [
+                "误差逆传播算法"
+              ],
+              "lineStart": 2209,
+              "lineEnd": 2380,
+              "assetRefs": [
+                "parts/part-0002/images/ebbc04907614e1378f4a2fab821b20fa5632bd20c38b01a13af4b93fd622905e.jpg",
+                "parts/part-0002/images/3272a240b2abc846ca52f117450e8e84b81d77a98e73fac99b13a70d64debb78.jpg",
+                "parts/part-0002/images/aae1500acf581787dfa061f710c1a68a0b951d88cc9a2e1ee8647d8fe8af8008.jpg",
+                "parts/part-0002/images/bce7cc683eb88d758705882f4b1aae78572c26f6af0b85c8c037e37d63dc28f8.jpg",
+                "parts/part-0002/images/bb14dc9801f71dc42c7bca54a5ec97279b804d3bb92015534a31108964ca5732.jpg",
+                "parts/part-0002/images/c299a579cea6247baa1b27c74a30922f07da05e796356f72c171149166c99cd8.jpg",
+                "parts/part-0002/images/b96857291d2572fb37ac2184b01e01342c9b5d2d2c79d8080f61a6a8a4e9e27b.jpg"
+              ],
+              "excerptSha256": "4a94e7e8e36a0dbd72ec8f35e1d0a61286453b64b0ded73e115c0217db084e62"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-worked-example",
+        "moduleId": "gradient-derivation",
+        "depth": "core",
+        "kind": "worked-example",
+        "title": "补充算例：一次完整的参数更新",
+        "markdown": "取一个只含 1 个隐层神经元、1 个输出神经元的极小网络算一遍，就能看清每个量怎么用。设当前 $\\hat{y}=0.8$，目标 $y=0.2$，隐层输出 $b_h=0.5$，$w_{hj}=0.5$，$\\eta=0.1$，且该隐层神经元只连到一个输入且 $x_i=1$。\n\n1. 输出层梯度项：$g_j=0.8\\times(1-0.8)\\times(0.2-0.8)=-0.096$。负号表示输出偏高，参数应朝减小输出的方向移动。\n2. 权重更新：$\\Delta w_{hj}=0.1\\times(-0.096)\\times0.5=-0.0048$。\n3. 输出阈值更新：$\\Delta\\theta_j=-0.1\\times(-0.096)=+0.0096$。权值减小而阈值增大，两者都在压低 $\\hat{y}$，方向一致。\n4. 隐层梯度项：$e_h=0.5\\times(1-0.5)\\times0.5\\times(-0.096)=-0.012$。\n5. 隐层参数更新：$\\Delta v_{ih}=0.1\\times(-0.012)\\times1=-0.0012$，$\\Delta\\gamma_h=-0.1\\times(-0.012)=+0.0012$。\n\n可以看到 $|e_h|$ 明显小于 $|g_j|$：误差越往输入方向传，越会被 Sigmoid 导数与权值逐层缩小，这也是深层网络梯度消失的雏形。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-forward-error",
+            "tb-chain-gradient"
+          ]
+        }
+      },
+      {
+        "id": "model-learning-rate",
+        "moduleId": "gradient-derivation",
+        "depth": "support",
+        "kind": "note",
+        "title": "补充：学习率不是越大越好",
+        "markdown": "把 $\\eta$ 看成步长就能预判它的影响：步长过大时，参数会越过极小点来回跳动，训练误差表现为持续振荡甚至发散；步长过小时，每轮只挪一点点，需要更多轮才能走到平坦区域底部。\n\n调参时可以看训练误差曲线：曲线上下振荡说明 $\\eta$ 偏大；曲线长期几乎不下降说明 $\\eta$ 偏小或已接近平台。教材默认取 $0.1$，是因为它在多数小规模网络上比较稳妥；由于输出层与隐层的梯度量级不同，分别设置 $\\eta_1$ 与 $\\eta_2$ 是常见的精细调节方式。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-chain-gradient"
+          ]
+        }
+      },
+      {
+        "id": "tb-algorithm-loop",
+        "moduleId": "training-loop",
+        "depth": "core",
+        "kind": "procedure",
+        "title": "教材：算法流程、停止条件与标准/累积 BP",
+        "markdown": "教材图 5.8 的流程可以概括成“前向—算误差—反传—更新”的循环，对每个训练样例执行一次：\n\n1. 前向传播：把输入送入输入层，逐层算出 $\\alpha_h$、$b_h$、$\\beta_j$ 与 $\\hat{y}_k$；\n2. 按式 $(5.10)$ 计算输出层梯度项 $g_j$；\n3. 按式 $(5.15)$ 计算隐层梯度项 $e_h$；\n4. 按式 $(5.11)$–$(5.14)$ 更新 $w_{hj}$、$\\theta_j$、$v_{ih}$、$\\gamma_h$。\n\n参数在 $(0,1)$ 内随机初始化，上述过程重复到满足停止条件（如训练误差足够小）为止。读取整个训练集一遍称为一轮（one round，亦称 one epoch）。\n\n要区分**标准 BP** 与**累积 BP**：标准 BP 每读入一个样例就更新一次，其更新规则基于单个 $E_k$；累积 BP 读取整个训练集一遍后才按累积误差 $E$ 更新，参数更新频率低得多。教材指出两者的关系类似随机梯度下降（SGD）与标准梯度下降：标准 BP 更新频繁、不同样例的效果可能相互“抵消”，达到同样累积误差极小点往往需要更多轮；累积误差下降到一定程度后常常进一步下降很慢，此时标准 BP 反而更快，训练集很大时尤其明显。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000068"
+              ],
+              "headingPath": [
+                "误差逆传播算法"
+              ],
+              "lineStart": 2209,
+              "lineEnd": 2380,
+              "assetRefs": [
+                "parts/part-0002/images/ebbc04907614e1378f4a2fab821b20fa5632bd20c38b01a13af4b93fd622905e.jpg",
+                "parts/part-0002/images/3272a240b2abc846ca52f117450e8e84b81d77a98e73fac99b13a70d64debb78.jpg",
+                "parts/part-0002/images/aae1500acf581787dfa061f710c1a68a0b951d88cc9a2e1ee8647d8fe8af8008.jpg",
+                "parts/part-0002/images/bce7cc683eb88d758705882f4b1aae78572c26f6af0b85c8c037e37d63dc28f8.jpg",
+                "parts/part-0002/images/bb14dc9801f71dc42c7bca54a5ec97279b804d3bb92015534a31108964ca5732.jpg",
+                "parts/part-0002/images/c299a579cea6247baa1b27c74a30922f07da05e796356f72c171149166c99cd8.jpg",
+                "parts/part-0002/images/b96857291d2572fb37ac2184b01e01342c9b5d2d2c79d8080f61a6a8a4e9e27b.jpg"
+              ],
+              "excerptSha256": "4a94e7e8e36a0dbd72ec8f35e1d0a61286453b64b0ded73e115c0217db084e62"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-update-comparison",
+        "moduleId": "training-loop",
+        "depth": "support",
+        "kind": "comparison",
+        "title": "补充：两种更新策略的取舍",
+        "markdown": "| 比较维度 | 标准 BP | 累积 BP |\n|---|---|---|\n| 每次更新依据 | 单个样本的 $E_k$ | 整个训练集的 $E$ |\n| 更新频率 | 高，每样本一次 | 低，每轮一次 |\n| 参数轨迹 | 波动大，方向可能相互抵消 | 平滑，方向稳定 |\n| 达到同一极小点 | 常需更多轮迭代 | 每轮计算量更大 |\n| 大数据集表现 | 往往更快得到较好解 | 误差后期下降缓慢 |\n\n选择规则：数据量大、单轮代价高、不要求误差轨迹平滑时，标准 BP（SGD 风格）更实用；数据量小、希望误差稳定单调下降时，累积 BP（标准梯度下降风格）更直观。两者都需要自行设定停止条件，也都不能保证一定到达全局最小。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-algorithm-loop",
+            "model-why-backprop"
+          ]
+        }
+      },
+      {
+        "id": "tb-local-minima",
+        "moduleId": "local-minima",
+        "depth": "core",
+        "kind": "definition",
+        "title": "教材：全局最小与局部极小",
+        "markdown": "把误差 $E$ 看作连接权 $\\boldsymbol{w}$ 与阈值 $\\boldsymbol{\\theta}$ 的函数后，训练就是一个参数寻优过程。教材给出两种“最优”的严格定义：若存在 $\\epsilon>0$，使所有满足 $\\|(\\boldsymbol{w};\\boldsymbol{\\theta})-(\\boldsymbol{w}^*;\\boldsymbol{\\theta}^*)\\|\\leqslant\\epsilon$ 的参数点都有 $E(\\boldsymbol{w};\\boldsymbol{\\theta})\\geqslant E(\\boldsymbol{w}^*;\\boldsymbol{\\theta}^*)$，则 $(\\boldsymbol{w}^*;\\boldsymbol{\\theta}^*)$ 为局部极小解；若对参数空间中任意点都有 $E(\\boldsymbol{w};\\boldsymbol{\\theta})\\geqslant E(\\boldsymbol{w}^*;\\boldsymbol{\\theta}^*)$，则为全局最小解。\n\n直观地说，局部极小只是“邻域内最低”，全局最小才是“整个参数空间最低”。全局最小一定是局部极小，反之不成立：图 5.10 中有两个局部极小，但只有一个是全局最小。基于梯度的搜索沿负梯度方向下降，一旦当前点梯度为零，更新量就变为零、迭代停止——误差函数只有一个局部极小时停下的就是全局最小，有多个局部极小时则可能停在非全局的位置。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000069"
+              ],
+              "headingPath": [
+                "全局最小与局部极小"
+              ],
+              "lineStart": 2381,
+              "lineEnd": 2415,
+              "assetRefs": [
+                "parts/part-0002/images/0c6879c9127c240a2db285e325c888d14cd1d5aa261b75a454f14620c20cf16f.jpg"
+              ],
+              "excerptSha256": "0881bdd21bb277be69afc103ba30f895b719e68e7cee47c15699783e1917ce74"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-local-minima-diagnosis",
+        "moduleId": "local-minima",
+        "depth": "support",
+        "kind": "mechanism",
+        "title": "补充：从现象诊断局部极小并选择修复手段",
+        "markdown": "训练停在局部极小通常不会报错，只能从现象反推。可以沿下面的证据链排查：\n\n1. 症状：训练误差下降后长时间几乎不再变化，数值明显高于预期，或多次实验的最终误差差别很大；\n2. 假设：参数已落入某个局部极小，当前梯度接近零；\n3. 证据：检查梯度范数是否趋近于零；换不同随机初始点重训，看最终误差是否分散；\n4. 定位：若多个初始点的收敛值明显不同，说明误差曲面存在多个局部极小，当前解很可能不是全局最小；\n5. 修复：教材给出几种启发式——用多组不同初始值训练多个网络并取误差最小者；使用模拟退火，以随时间递减的概率接受更差的解；使用随机梯度下降，让梯度带有随机因素，即使陷入局部极小仍可能得到非零梯度而跳出；也可用遗传算法训练网络。\n\n要注意这些手段大多没有理论上的全局最优保证，它们提高的是“找到更好解的概率”，并不把非凸优化变成可证明的凸问题。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-local-minima",
+            "tb-chain-gradient"
+          ]
+        }
+      },
+      {
+        "id": "model-check-practice",
+        "moduleId": "check-and-bridge",
+        "depth": "core",
+        "kind": "exercise",
+        "title": "自测：更新计算、学习率与局部极小判断",
+        "markdown": "用下面三问自测，能写出依据才算真正掌握：\n\n1. 某输出神经元 $\\hat{y}=0.9$、$y=0.1$，$b_h=0.4$，$\\eta=0.1$，写出 $g_j$ 与 $\\Delta w_{hj}$，并说明这次更新在增大还是减小输出。\n2. 若把学习率从 $0.1$ 改为 $2.0$，训练误差曲线最可能出现什么变化？为什么？\n3. 两次独立训练分别收敛到 $0.02$ 与 $0.15$ 的训练误差，能否断定前者更接近全局最小？还需要补充什么证据？\n\n参考方向：第 1 问 $g_j=0.9\\times0.1\\times(0.1-0.9)=-0.072$，$\\Delta w_{hj}=0.1\\times(-0.072)\\times0.4=-0.00288$，权重减小以压低输出；第 2 问 $\\eta$ 超出 $(0,1)$ 的稳妥范围后步长过大，容易在极小点两侧振荡甚至发散；第 3 问不能，训练误差更低不等于更接近全局最小，也不等于泛化更好，需结合梯度范数、多初始点结果或验证集表现判断。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-chain-gradient",
+            "tb-local-minima",
+            "model-update-comparison"
+          ]
+        }
+      },
+      {
+        "id": "model-summary",
+        "moduleId": "check-and-bridge",
+        "depth": "support",
+        "kind": "summary",
+        "title": "小结与下一点桥接",
+        "markdown": "把本点压缩成一条主线：多层网络要训练 $(d+l+1)q+l$ 个参数 → 用前向传播得到输出并以 $E_k$ 度量误差 → 由链式法则先算输出层 $g_j$、再反推隐层 $e_h$ → 按 $v\\leftarrow v-\\eta\\,\\partial E/\\partial v$ 更新 → 循环直到停止条件。标准 BP 与累积 BP 的差别只在更新频率，分别对应 SGD 与标准梯度下降。由于误差曲面可能有多个局部极小，梯度为零只能保证局部最优，需要用多起点、模拟退火、随机梯度等手段提高找到更好解的机会。\n\n下一步可以把这种思路推广到图像数据：全连接 BP 网络的参数量随像素数迅速膨胀，卷积神经网络改用卷积核提取局部特征并共享权值，从而大幅减少参数并利用图像的空间结构。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-algorithm-loop",
+            "model-local-minima-diagnosis",
+            "model-learning-rate"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "local-minimum-diagnosis-check",
+        "type": "formative-check",
+        "anchorBlockId": "model-local-minima-diagnosis",
+        "moduleId": "local-minima",
+        "depth": "support",
+        "title": "局部极小诊断练习",
+        "outcomeRefs": [
+          "diagnose-local-minimum"
+        ],
+        "learningPurpose": "检查学习者能否从训练现象出发，按证据链判断是否陷入局部极小并选出合适的修复策略。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "tb-local-minima",
+            "model-local-minima-diagnosis"
+          ]
+        },
+        "config": {
+          "attempts": 2,
+          "steps": [
+            "给出训练误差停滞但数值偏高的现象，要求写出一个可检验的假设",
+            "要求选出能提供证据的观察量",
+            "在多起点、模拟退火、随机梯度下降中选择修复手段并说明理由"
+          ]
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "训练误差停滞时，先假设参数落入局部极小，再检查梯度范数是否趋近零、不同初始点是否收敛到不同误差；若确认存在多个局部极小，可选择多起点训练、模拟退火或随机梯度下降等手段提高跳出概率。"
+        }
+      },
+      {
+        "id": "learning-rate-sweep",
+        "type": "parameter-experiment",
+        "anchorBlockId": "model-learning-rate",
+        "moduleId": "gradient-derivation",
+        "depth": "support",
+        "title": "学习率对收敛轨迹的影响",
+        "outcomeRefs": [
+          "apply-gradient-update",
+          "execute-bp-loop"
+        ],
+        "learningPurpose": "通过改变学习率观察更新步长对损失下降曲线的影响，理解过大振荡、过小缓慢的取舍。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "tb-chain-gradient",
+            "model-learning-rate"
+          ]
+        },
+        "config": {
+          "parameter": "learningRate",
+          "values": [
+            0.01,
+            0.1,
+            0.5,
+            2
+          ],
+          "observe": [
+            "损失下降速度",
+            "是否振荡",
+            "是否发散"
+          ]
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "分别用学习率 0.01、0.1、0.5、2.0 训练同一网络并记录损失曲线：0.01 下降缓慢，0.1 稳定收敛，0.5 出现明显波动，2.0 可能振荡发散。"
+        }
+      }
+    ]
+  },
+  "subtitle": "神经网络",
+  "clusterId": "cluster-neural-network",
+  "clusterIds": [
+    "cluster-neural-network"
+  ],
+  "role": "trunk",
+  "related": [],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-1d0bf30c98851dd466e39864",
+      "blockIds": [
+        "block-000068"
+      ],
+      "headingPath": [
+        "误差逆传播算法"
+      ],
+      "lineStart": 2209,
+      "lineEnd": 2380,
+      "assetRefs": [
+        "parts/part-0002/images/ebbc04907614e1378f4a2fab821b20fa5632bd20c38b01a13af4b93fd622905e.jpg",
+        "parts/part-0002/images/3272a240b2abc846ca52f117450e8e84b81d77a98e73fac99b13a70d64debb78.jpg",
+        "parts/part-0002/images/aae1500acf581787dfa061f710c1a68a0b951d88cc9a2e1ee8647d8fe8af8008.jpg",
+        "parts/part-0002/images/bce7cc683eb88d758705882f4b1aae78572c26f6af0b85c8c037e37d63dc28f8.jpg",
+        "parts/part-0002/images/bb14dc9801f71dc42c7bca54a5ec97279b804d3bb92015534a31108964ca5732.jpg",
+        "parts/part-0002/images/c299a579cea6247baa1b27c74a30922f07da05e796356f72c171149166c99cd8.jpg",
+        "parts/part-0002/images/b96857291d2572fb37ac2184b01e01342c9b5d2d2c79d8080f61a6a8a4e9e27b.jpg"
+      ],
+      "excerptSha256": "4a94e7e8e36a0dbd72ec8f35e1d0a61286453b64b0ded73e115c0217db084e62"
+    },
+    {
+      "materialId": "doc-1d0bf30c98851dd466e39864",
+      "blockIds": [
+        "block-000069"
+      ],
+      "headingPath": [
+        "全局最小与局部极小"
+      ],
+      "lineStart": 2381,
+      "lineEnd": 2415,
+      "assetRefs": [
+        "parts/part-0002/images/0c6879c9127c240a2db285e325c888d14cd1d5aa261b75a454f14620c20cf16f.jpg"
+      ],
+      "excerptSha256": "0881bdd21bb277be69afc103ba30f895b719e68e7cee47c15699783e1917ce74"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    1057,
+    921
+  ],
+  "scale": 1.3
+}

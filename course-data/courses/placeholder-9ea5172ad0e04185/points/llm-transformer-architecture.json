@@ -1,0 +1,807 @@
+{
+  "id": "llm-transformer-architecture",
+  "title": "大模型的基本原理：Transformer 架构",
+  "shortSummary": "Transformer的输入编码、多头自注意力、前馈网络与编码器/解码器及主流架构变体。",
+  "keyTerms": [
+    "Transformer",
+    "自注意力",
+    "编码器",
+    "解码器",
+    "主流架构"
+  ],
+  "animationType": "causalDecoding",
+  "animationSuggestion": "逐词显示生成过程：新词元在右侧出现，注意力连线只指向它自身及左侧词元，掩码行随生成推进而加宽；可切换展示加入前缀双向注意力后的注意力模式对照。",
+  "difficulty": "中等",
+  "importance": 0.9,
+  "prerequisites": [
+    "llm-basic-concepts"
+  ],
+  "origin": "llm-extension",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "mechanism-then-comparison",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "保留教材对 Transformer 各组件与三类架构的定义、公式和适用边界，围绕“数据流”和“注意力可见性”两条线索重排讲解顺序，并补充走查算例、比较维度与自查题。",
+      "estimatedMinutes": 22,
+      "outcomes": [
+        {
+          "id": "describe-transformer-layers",
+          "text": "描述一个 Transformer 层的组成、数据流以及编码器与解码器如何由这样的层堆叠。"
+        },
+        {
+          "id": "trace-attention-computation",
+          "text": "依据公式说明查询、键、值如何得出注意力输出，以及多头结果如何拼接融合。"
+        },
+        {
+          "id": "compare-decoder-architectures",
+          "text": "按注意力可见性、交叉注意力与参数组织比较编码器-解码器、因果解码器和前缀解码器，并作出情境化取舍。"
+        }
+      ],
+      "misconceptions": [
+        "把多头自注意力理解成把同一个注意力重复计算多遍。",
+        "认为因果解码器仍保留关注编码器输出的交叉注意力模块。",
+        "把解码器的掩码理解成只用于屏蔽填充位置，而忽略它用于阻挡未来词元。"
+      ],
+      "modules": [
+        {
+          "id": "entry-and-map",
+          "title": "导入与架构全景",
+          "role": "orientation",
+          "description": "从章节结构与模型配置表建立 Transformer 的统一骨架，并给出本知识点的两条阅读线索。",
+          "outcomeRefs": [
+            "describe-transformer-layers"
+          ],
+          "order": 0
+        },
+        {
+          "id": "input-encoding",
+          "title": "输入编码：词向量与位置编码",
+          "role": "concept",
+          "description": "解释词元如何变成携带语义与位置信息的输入嵌入序列。",
+          "outcomeRefs": [
+            "describe-transformer-layers"
+          ],
+          "order": 1
+        },
+        {
+          "id": "attention",
+          "title": "多头自注意力",
+          "role": "mechanism",
+          "description": "按公式走通缩放点积注意力与多头融合，并澄清常见误解。",
+          "outcomeRefs": [
+            "describe-transformer-layers",
+            "trace-attention-computation"
+          ],
+          "order": 2
+        },
+        {
+          "id": "stack-and-encoder-decoder",
+          "title": "前馈网络、编码器与解码器",
+          "role": "mechanism",
+          "description": "说明前馈网络的作用、残差与层归一化，以及编码器与解码器层的数据流差异。",
+          "outcomeRefs": [
+            "describe-transformer-layers",
+            "trace-attention-computation"
+          ],
+          "order": 3
+        },
+        {
+          "id": "architecture-compare",
+          "title": "主流架构比较",
+          "role": "comparison",
+          "description": "在统一维度上比较三类主流架构并给出情境化取舍规则。",
+          "outcomeRefs": [
+            "compare-decoder-architectures"
+          ],
+          "order": 4
+        },
+        {
+          "id": "check-and-bridge",
+          "title": "检查与下一点桥接",
+          "role": "assessment",
+          "description": "用自查题检验机制理解与架构判断，并桥接词元化。",
+          "outcomeRefs": [
+            "describe-transformer-layers",
+            "trace-attention-computation",
+            "compare-decoder-architectures"
+          ],
+          "order": 5
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "describe-transformer-layers",
+          "trace-attention-computation",
+          "compare-decoder-architectures"
+        ],
+        "method": "完成“检查与下一点桥接”中的三个自查问题，并写出判断依据。",
+        "successCriteria": [
+          "能写出缩放点积注意力公式并说明查询、键、值、缩放因子各自的角色",
+          "能说清编码器与解码器在注意力可见性和交叉注意力上的差别",
+          "架构选型结论能引用具体比较维度而不是只给出架构名称"
+        ],
+        "exerciseBlockId": "model-check",
+        "nextPointId": "llm-tokenization"
+      }
+    },
+    "blocks": [
+      {
+        "id": "tb-chapter-overview",
+        "moduleId": "entry-and-map",
+        "depth": "support",
+        "kind": "note",
+        "title": "教材中的架构章节结构",
+        "markdown": "第五章把大语言模型的模型架构拆成五个话题：Transformer 模型本身、详细配置、主流架构、长上下文模型与创新型模型。表 5.1 用同一组符号列出 GPT-3、PaLM、LLaMA-2 等典型模型的配置，其中 $L$ 表示层数，$N$ 表示注意力头数，$H$ 表示隐藏状态大小。\n\n这张表透露了一个关键事实：这些模型的差别集中在归一化位置、位置编码方式、激活函数和规模上，基本骨架都来自同一个 Transformer。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000085"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "模型架构"
+              ],
+              "lineStart": 1272,
+              "lineEnd": 1279,
+              "assetRefs": [],
+              "excerptSha256": "4b9085ae438e9dc06bdeafab918d64f7b7acbc909da70ef7c015df1afc6c9ef1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-transformer-abstraction",
+        "moduleId": "entry-and-map",
+        "depth": "core",
+        "kind": "definition",
+        "title": "Transformer 是什么",
+        "markdown": "Transformer 是由多层多头自注意力模块堆叠而成的神经网络。原始 Transformer 由编码器和解码器两部分组成，这两部分可以独立使用：BERT 采用编码器架构，GPT 采用解码器架构。\n\n大语言模型与 BERT 等早期预训练模型相比，主要变化是更长的向量维度、更深的层数和更大的参数规模，并主要使用解码器架构；Transformer 本身的结构与配置改动并不大。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000086"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "Transformer 模型"
+              ],
+              "lineStart": 1280,
+              "lineEnd": 1283,
+              "assetRefs": [],
+              "excerptSha256": "c5bc39074d32ed275ff8dad1ba2b5e81dbbabe115b3fdb549736b1d43a97193c"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-reading-map",
+        "moduleId": "entry-and-map",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "两条阅读线索",
+        "markdown": "本知识点可以读成三层：单个 Transformer 层的内部计算（输入编码、多头自注意力、前馈网络），编码器与解码器如何由这样的层堆叠并相互区别，以及三类主流架构如何取舍注意力可见性。\n\n阅读时请始终跟踪两条线索：一条是数据张量的形状怎么变化，另一条是某个位置的词元能“看到”哪些位置。后一条线索决定了编码器与解码器的根本差异，也决定了三类架构的分野。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-chapter-overview",
+            "tb-transformer-abstraction"
+          ]
+        }
+      },
+      {
+        "id": "tb-input-embedding",
+        "moduleId": "input-encoding",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "词元如何变成输入向量",
+        "markdown": "输入的词元序列 $\\boldsymbol{u} = [u_1, u_2, \\dots, u_T]$ 先经过输入嵌入模块，每个词元被映射成一个可学习、固定维度的词向量 $\\boldsymbol{v}_t \\in \\mathbb{R}^{H}$，用来携带词汇本身的语义信息。\n\nTransformer 的编码器结构本身识别不出序列顺序，因此还要引入位置编码：给定词元 $u_t$，按其绝对位置分配一个固定长度的位置向量 $\\boldsymbol{p}_t \\in \\mathbb{R}^{H}$。两者直接相加，得到送入后续层的输入嵌入序列：\n\n$$\\boldsymbol{x}_t = \\boldsymbol{v}_t + \\boldsymbol{p}_t$$\n\n这种只由位置唯一确定的编码称为绝对位置编码。它只能覆盖训练样本中出现过的位置，无法建模未出现过的位置，因而限制了长文本处理能力。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000087"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "输入编码"
+              ],
+              "lineStart": 1284,
+              "lineEnd": 1293,
+              "assetRefs": [],
+              "excerptSha256": "3e6af539953159a0935e7a1bce39b49de61ca0bf493e8f968768c2eafccdcd74"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-position-intuition",
+        "moduleId": "input-encoding",
+        "depth": "support",
+        "kind": "example",
+        "title": "直觉：是什么与排第几",
+        "markdown": "可以把词向量想成“这个词是什么”，把位置向量想成“这个词排第几”。相加之后，同一个词出现在不同位置会得到不同的输入表示。\n\n相加而不是拼接，意味着两者必须同为 $H$ 维，这是公式 $\\boldsymbol{x}_t = \\boldsymbol{v}_t + \\boldsymbol{p}_t$ 的直接要求。位置信息因此被混入语义向量，而不是作为额外通道单独保留。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-input-embedding"
+          ]
+        }
+      },
+      {
+        "id": "tb-multi-head-attention",
+        "moduleId": "attention",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "缩放点积注意力与多头融合",
+        "markdown": "多头自注意力是 Transformer 的核心创新。与循环神经网络逐时刻传递状态、卷积网络只在同一卷积核窗口内直接交互不同，自注意力能够直接建模任意距离词元之间的交互关系。\n\n每个自注意力模块把输入序列 $\\boldsymbol{X}$ 分别映射为查询、键、值三个矩阵：\n\n$$\\boldsymbol{Q} = \\boldsymbol{X}\\boldsymbol{W}^{Q},\\quad \\boldsymbol{K} = \\boldsymbol{X}\\boldsymbol{W}^{K},\\quad \\boldsymbol{V} = \\boldsymbol{X}\\boldsymbol{W}^{V}$$\n\n对每个查询，与所有未被掩盖的键计算点积；点积值除以 $\\sqrt{D}$ 缩放（$D$ 为键向量维度），再送入 softmax 得到权重，最后用权重对值加权求和：\n\n$$\\mathrm{Attention}(\\boldsymbol{Q}, \\boldsymbol{K}, \\boldsymbol{V}) = \\mathrm{softmax}\\left(\\frac{\\boldsymbol{Q}\\boldsymbol{K}^{\\intercal}}{\\sqrt{D}}\\right)\\boldsymbol{V}$$\n\n多头注意力使用 $N$ 组结构相同但映射参数不同的自注意力模块，每组构成一个“头”并独立计算输出，最后把各头输出拼接，再乘 $\\boldsymbol{W}^{O} \\in \\mathbb{R}^{H \\times H}$ 得到最终输出：\n\n$$\\mathrm{MHA} = \\mathrm{Concat}(\\mathrm{head}_1, \\dots, \\mathrm{head}_N)\\boldsymbol{W}^{O}$$\n\n$$\\mathrm{head}_n = \\mathrm{Attention}(\\boldsymbol{X}\\boldsymbol{W}_n^{Q}, \\boldsymbol{X}\\boldsymbol{W}_n^{K}, \\boldsymbol{X}\\boldsymbol{W}_n^{V})$$\n\n自注意力因此能有效捕获长程依赖，其计算过程对 GPU、TPU 等硬件的并行优化也非常友好，支持大规模参数的高效优化。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000088"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "多头自注意力机制"
+              ],
+              "lineStart": 1294,
+              "lineEnd": 1327,
+              "assetRefs": [],
+              "excerptSha256": "b60bc017b56f430574904336bbb8df71bce674827703b57db5610528d7d742a0"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-attention-walkthrough",
+        "moduleId": "attention",
+        "depth": "core",
+        "kind": "worked-example",
+        "title": "走查：单头注意力的五步",
+        "markdown": "取 4 个词元、1 个头、键维度 $D=2$ 的简化情形，按公式走一遍：\n\n1. 用 $\\boldsymbol{W}^{Q}$、$\\boldsymbol{W}^{K}$、$\\boldsymbol{W}^{V}$ 把 4 个输入向量分别变成查询、键、值。\n2. 第 1 个词元的查询与 4 个键各做点积，得到 4 个分数，再除以 $\\sqrt{2}$ 缩放。\n3. 对缩放后的分数做 softmax，得到和为 1 的 4 个权重；权重越大，表示该词元从对应位置取用的信息越多。\n4. 用这 4 个权重对 4 个值向量加权求和，得到第 1 个词元的注意力输出。\n5. 对每个词元重复第 2–4 步得到整段输出，再按多头版本拼接并乘 $\\boldsymbol{W}^{O}$。\n\n缩放因子 $\\sqrt{D}$ 直接来自教材公式。一个常见的模型解释是：键维度越大，点积数值越容易变大，除以 $\\sqrt{D}$ 可让 softmax 的输入保持在较平缓的范围，避免权重过度集中。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-multi-head-attention"
+          ]
+        }
+      },
+      {
+        "id": "model-multihead-misconception",
+        "moduleId": "attention",
+        "depth": "support",
+        "kind": "misconception",
+        "title": "两个容易混淆的地方",
+        "markdown": "常见误解一：多头注意力就是把同一个注意力算 $N$ 遍。实际上每组头使用不同的映射参数 $\\boldsymbol{W}_n^{Q}$、$\\boldsymbol{W}_n^{K}$、$\\boldsymbol{W}_n^{V}$，在不同子空间中建模关系，最后拼接并经 $\\boldsymbol{W}^{O}$ 融合。\n\n常见误解二：注意力权重可以直接当作因果解释。权重反映的是信息取用比例，不等于模型作出判断的原因，需要结合后续层与前馈网络一起观察。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-multi-head-attention"
+          ]
+        }
+      },
+      {
+        "id": "tb-feed-forward",
+        "moduleId": "stack-and-encoder-decoder",
+        "depth": "core",
+        "kind": "formula",
+        "title": "前馈网络层的非线性变换",
+        "markdown": "每个位置的隐藏状态还要经过前馈网络层，做非线性变换与特征提取。它由两个线性变换和一个非线性激活函数组成：\n\n$$\\mathrm{FFN}(\\boldsymbol{X}) = \\sigma\\left(\\boldsymbol{X}\\boldsymbol{W}^{U} + \\boldsymbol{b}_1\\right)\\boldsymbol{W}^{D} + \\boldsymbol{b}_2$$\n\n其中 $\\boldsymbol{W}^{U} \\in \\mathbb{R}^{H \\times H'}$、$\\boldsymbol{W}^{D} \\in \\mathbb{R}^{H' \\times H}$ 是两层线性变换的权重矩阵，$\\boldsymbol{b}_1$、$\\boldsymbol{b}_2$ 是偏置项，$\\sigma$ 是激活函数，原始 Transformer 采用 ReLU。激活函数带来的非线性映射提升了模型表达能力，使其能更好地捕获复杂的交互关系。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000089"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "前馈网络层"
+              ],
+              "lineStart": 1328,
+              "lineEnd": 1340,
+              "assetRefs": [
+                "parts/part-0001/images/e775e46795ee841e6e3fc32fe6ad3954dd6b3c858ee1d06fe144597fa6b71c15.jpg"
+              ],
+              "excerptSha256": "1218faa8f83f6dafcac5b6cc1fd3da4045dfa17f5bf197b6e349b860b644fb07"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-ffn-role",
+        "moduleId": "stack-and-encoder-decoder",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "注意力与前馈网络的分工",
+        "markdown": "把一层拆开看，多头注意力和前馈网络分工不同：注意力在词元之间混合信息，决定每个位置取用了哪些位置的信息；前馈网络对每个位置独立地做非线性变换，决定这个位置自身的特征如何被重写。\n\n这也解释了为什么两者交替堆叠：只堆注意力，表达能力受限于线性加权组合；只堆前馈网络，位置之间无法交流信息。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-feed-forward"
+          ]
+        }
+      },
+      {
+        "id": "tb-encoder",
+        "moduleId": "stack-and-encoder-decoder",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "编码器：双向注意力与层堆叠",
+        "markdown": "编码器的作用是把每个输入词元编码成上下文语义相关的表示向量。它由多个相同的层堆叠而成，每层包含多头自注意力模块和前馈网络模块，并在两者之后使用层归一化和残差连接：残差把输入与该层输出相加，实现信息跨层跳跃传递，缓解梯度爆炸与消失；LayerNorm 对数据重新放缩，提升训练稳定性。\n\n由于编码器端输入完全可见，其自注意力通常采用双向注意力，每个位置都能融合上下文语义。第 $l$ 层的数据处理为：\n\n$$\\boldsymbol{X}_l' = \\mathrm{LayerNorm}(\\mathrm{MHA}(\\boldsymbol{X}_{l-1}) + \\boldsymbol{X}_{l-1})$$\n\n$$\\boldsymbol{X}_l = \\mathrm{LayerNorm}(\\mathrm{FFN}(\\boldsymbol{X}_l') + \\boldsymbol{X}_l')$$\n\n在编码器-解码器架构中，编码器最后一层的输出会作为解码器的输入。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000090"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "编码器"
+              ],
+              "lineStart": 1341,
+              "lineEnd": 1350,
+              "assetRefs": [],
+              "excerptSha256": "9f64f0e96feebfcd39ffdf3a181e111b872bc33b63b1c9e72e3334ca0b66a7f3"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-decoder",
+        "moduleId": "stack-and-encoder-decoder",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "解码器：掩码自注意力与交叉注意力",
+        "markdown": "解码器基于编码器最后一层的输出表示以及模型已经生成的词元序列，执行序列生成任务。与编码器不同，它必须引入掩码自注意力：计算注意力分数时掩盖当前位置之后的词，保证生成目标序列时不依赖未来信息。除建模目标序列内部关系外，解码器还有一层与编码器关联的多头注意力（交叉注意力），用来关注编码器输出 $\\boldsymbol{X}_L$。每层同样配有层归一化和残差连接：\n\n$$\\boldsymbol{Y}_l' = \\mathrm{LayerNorm}(\\mathrm{MaskedMHA}(\\boldsymbol{Y}_{l-1}) + \\boldsymbol{Y}_{l-1})$$\n\n$$\\boldsymbol{Y}_l'' = \\mathrm{LayerNorm}(\\mathrm{CrossMHA}(\\boldsymbol{Y}_l', \\boldsymbol{X}_L) + \\boldsymbol{Y}_l')$$\n\n$$\\boldsymbol{Y}_l = \\mathrm{LayerNorm}(\\mathrm{FFN}(\\boldsymbol{Y}_l'') + \\boldsymbol{Y}_l'')$$\n\n最后一层输出经全连接层映射到词表维度并做 softmax，得到下一个词在词表上的概率分布：\n\n$$\\boldsymbol{O} = \\mathrm{softmax}(\\boldsymbol{W}^{L}\\boldsymbol{Y}_L)$$\n\n训练时可以一次前向传播，让每个位置的输出用于预测下一个词元；推理时则需要逐步、自回归地生成完整序列。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000091"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "解码器"
+              ],
+              "lineStart": 1351,
+              "lineEnd": 1368,
+              "assetRefs": [],
+              "excerptSha256": "abfc9c696481ad7cf04779300a276296fe88a973b4f525d96c3c7442d4dbd82f"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-encoder-decoder-diff",
+        "moduleId": "stack-and-encoder-decoder",
+        "depth": "core",
+        "kind": "comparison",
+        "title": "编码器与解码器的三处差异",
+        "markdown": "把编码器和解码器并排比较，差异集中在三处：\n\n- 注意力可见性：编码器用双向注意力，每个位置看得到整段输入；解码器的自注意力带掩码，只能看当前位置及之前的词元。\n- 额外的注意力层：解码器多一层交叉多头注意力，把编码器输出 $\\boldsymbol{X}_L$ 作为键和值参与计算；编码器没有这一层。\n- 使用方式：编码器一次前向得到整段表示；解码器训练时可并行预测每个下一词，推理时逐词自回归生成。\n\n这三处差异也为下一节比较三类主流架构提供了坐标。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-encoder",
+            "tb-decoder"
+          ]
+        }
+      },
+      {
+        "id": "tb-architecture-landscape",
+        "moduleId": "architecture-compare",
+        "depth": "core",
+        "kind": "comparison",
+        "title": "三类主流架构的格局",
+        "markdown": "预训练语言模型时代形成了三类架构：以 BERT 为代表的编码器架构、以 GPT 为代表的解码器架构、以 T5 为代表的编码器-解码器架构。随着 GPT 系列成功，生成式大语言模型成为主流，解码器架构占据主导地位，并细分为因果解码器和前缀解码器两个变种；学术界提到“解码器架构”时，通常指因果解码器。图 5.6 从注意力模式上对比了这三类架构。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000100"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "主流架构"
+              ],
+              "lineStart": 1805,
+              "lineEnd": 1815,
+              "assetRefs": [
+                "parts/part-0002/images/2260ee8e227d630d56e77560df17277b0fd57e7a90c0de68879bfb9e62aeab8d.jpg",
+                "parts/part-0002/images/a22d07dffeb57dc6ebf8485749866183aea2538d3f0694f75cb8841c30976882.jpg",
+                "parts/part-0002/images/677555354afa33421e59e08fc2125d3097969e3f311052288100e83eda0e4b9e.jpg"
+              ],
+              "excerptSha256": "beb6507fe48f11ca69f8195f5c03321e4af67fd56a8e69f6b7985c41c57b2372"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-encoder-decoder-arch",
+        "moduleId": "architecture-compare",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "编码器-解码器架构",
+        "markdown": "编码器-解码器架构是自然语言处理中的经典结构，广泛应用于机器翻译等任务，原始 Transformer 采用的就是这一结构。编码器端用双向自注意力编码输入，解码器端用交叉注意力与掩码自注意力，以自回归方式生成输出。T5 等基于该架构的预训练模型在众多理解与生成任务上表现优异，但目前只有 FLAN-T5 等少数大语言模型采用这一架构。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000101"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "编码器-解码器架构"
+              ],
+              "lineStart": 1816,
+              "lineEnd": 1819,
+              "assetRefs": [],
+              "excerptSha256": "96cf22bebfe82cd606d1e33a595e0ec9eb52443ce12caf1c49905b10d0ca539f"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-causal-decoder",
+        "moduleId": "architecture-compare",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "因果解码器架构",
+        "markdown": "因果解码器是目前绝大部分主流大语言模型采用的选择。它只使用解码器组件，并做了几处重要改动：不再显式区分输入和输出；采用单向掩码注意力，使每个词元只关注序列中位于它前面及自身的词元，从而自回归地预测输出；由于没有编码器，删除了关注编码器表示的交叉注意力模块，自注意力之后的表示直接送入前馈网络。\n\n代表性模型是 OpenAI 的 GPT 系列，其中 GPT-3 把参数扩展到 100B 级别，并展现出强大的零样本与少样本学习能力；此后 BLOOM、LLaMA、Mistral 等也广泛采用这一架构。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000102"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "因果解码器架构"
+              ],
+              "lineStart": 1820,
+              "lineEnd": 1823,
+              "assetRefs": [],
+              "excerptSha256": "f88ade982f1a4b9810660728499ef8814909ad369dbba600cde24e9d473aa773"
+            }
+          ]
+        }
+      },
+      {
+        "id": "tb-prefix-decoder",
+        "moduleId": "architecture-compare",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "前缀解码器架构",
+        "markdown": "前缀解码器又称非因果解码器，只对因果解码器的掩码机制做了修改：对输入（前缀）部分使用双向注意力编码，对输出部分使用单向掩码注意力，利用该词元本身和前面的词元自回归预测。\n\n与编码器-解码器不同，前缀解码器在编码和解码过程中共享参数，没有划分为独立的编码器和解码器。它可以由现有的因果解码器继续预训练转换而来，从而加速训练，例如 U-PaLM 由 PaLM 继续预训练得到；代表性大模型包括 GLM130B 和 U-PaLM。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000103"
+              ],
+              "headingPath": [
+                "大语言模型",
+                "前缀解码器架构"
+              ],
+              "lineStart": 1824,
+              "lineEnd": 1827,
+              "assetRefs": [],
+              "excerptSha256": "25ae526e8fdbb7abbd09f71f481280345717b79e1b23543d39111fcfcc20fe61"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-architecture-decision",
+        "moduleId": "architecture-compare",
+        "depth": "core",
+        "kind": "comparison",
+        "title": "统一维度比较与取舍规则",
+        "markdown": "把三类架构放到同一组维度上比较：\n\n| 维度 | 编码器-解码器 | 因果解码器 | 前缀解码器 |\n|---|---|---|---|\n| 输入/前缀注意力 | 双向 | 单向掩码 | 双向 |\n| 输出注意力 | 掩码 + 交叉注意力 | 单向掩码，无交叉注意力 | 单向掩码 |\n| 参数组织 | 编码器、解码器分离 | 仅解码器 | 编码与解码共享参数 |\n| 典型代表 | T5、FLAN-T5 | GPT 系列、BLOOM、LLaMA、Mistral | GLM130B、U-PaLM |\n\n取舍可以简化成三问：任务是否需要先把整段输入完整理解、再逐段生成（偏向编码器-解码器或前缀解码器）？是否以开放式生成为主且希望训练与推理路径简单（偏向因果解码器）？是否已有因果解码器检查点、希望低成本获得双向前缀编码（可考虑前缀解码器继续预训练）？\n\n这些是情境判断而非绝对优劣：教材可核实的依据是各架构的注意力模式与代表性模型，实际选型还要结合数据、算力与工程约束。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "tb-architecture-landscape",
+            "tb-encoder-decoder-arch",
+            "tb-causal-decoder",
+            "tb-prefix-decoder"
+          ]
+        }
+      },
+      {
+        "id": "model-check",
+        "moduleId": "check-and-bridge",
+        "depth": "core",
+        "kind": "exercise",
+        "title": "三个自查问题",
+        "markdown": "用三个问题检查自己是否真正理解：\n\n1. 某模型对前缀使用双向注意力、对输出使用单向掩码注意力，且编码与解码共享参数，它属于哪类架构？依据是什么？\n2. 因果解码器为什么可以删掉交叉注意力模块？\n3. 多头注意力把各头输出拼接后，为什么还要再乘 $\\boldsymbol{W}^{O}$？\n\n参考答案要点：第 1 题是前缀解码器，依据是它对前缀双向、对目标单向掩码且参数共享；第 2 题因为没有独立的编码器输出需要关注，每个词元只依赖自身及之前的词元；第 3 题为了把各头在不同子空间得到的信息融合回统一的 $H$ 维表示。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "model-architecture-decision",
+            "tb-multi-head-attention"
+          ]
+        }
+      },
+      {
+        "id": "model-bridge",
+        "moduleId": "check-and-bridge",
+        "depth": "support",
+        "kind": "note",
+        "title": "下一点：文本如何变成词元",
+        "markdown": "回到起点：整个 Transformer 的第一步，是把文本变成词元序列再做嵌入。文本究竟如何切成词元、切分粒度如何影响序列长度 $T$ 与词表大小，是下一点“Token 与词元化”要解决的问题。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "model-check"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "attention-trace-demo",
+        "type": "interactive-demo",
+        "title": "单头注意力走查演示",
+        "anchorBlockId": "model-attention-walkthrough",
+        "moduleId": "attention",
+        "depth": "core",
+        "outcomeRefs": [
+          "trace-attention-computation"
+        ],
+        "learningPurpose": "让学习者逐步查看分数、缩放、softmax 与加权求和之间的数值传导，理解公式每一步的输入输出。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "tb-multi-head-attention"
+          ]
+        },
+        "config": {
+          "tokens": 4,
+          "heads": 1,
+          "keyDim": 2,
+          "showWeights": true
+        },
+        "fallback": {
+          "type": "static",
+          "caption": "以文本形式列出 4 个词元单头注意力的分数、softmax 权重与加权求和步骤。"
+        }
+      },
+      {
+        "id": "architecture-choice-check",
+        "type": "formative-check",
+        "title": "架构判断小测",
+        "anchorBlockId": "model-check",
+        "moduleId": "check-and-bridge",
+        "depth": "core",
+        "outcomeRefs": [
+          "compare-decoder-architectures"
+        ],
+        "learningPurpose": "检查学习者能否只依据注意力可见性与参数组织判断架构类型，并说明取舍理由。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "model-architecture-decision"
+          ]
+        },
+        "config": {
+          "items": 3,
+          "revealAnswers": true
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "请写出三个自查问题的答案与依据；无法交互时直接用正文中的参考答案要点自评。"
+        }
+      }
+    ]
+  },
+  "subtitle": "第二章 大模型",
+  "clusterId": "foundation-models",
+  "clusterIds": [
+    "foundation-models"
+  ],
+  "role": "branch",
+  "related": [],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000085"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "模型架构"
+      ],
+      "lineStart": 1272,
+      "lineEnd": 1279,
+      "assetRefs": [],
+      "excerptSha256": "4b9085ae438e9dc06bdeafab918d64f7b7acbc909da70ef7c015df1afc6c9ef1"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000086"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "Transformer 模型"
+      ],
+      "lineStart": 1280,
+      "lineEnd": 1283,
+      "assetRefs": [],
+      "excerptSha256": "c5bc39074d32ed275ff8dad1ba2b5e81dbbabe115b3fdb549736b1d43a97193c"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000087"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "输入编码"
+      ],
+      "lineStart": 1284,
+      "lineEnd": 1293,
+      "assetRefs": [],
+      "excerptSha256": "3e6af539953159a0935e7a1bce39b49de61ca0bf493e8f968768c2eafccdcd74"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000088"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "多头自注意力机制"
+      ],
+      "lineStart": 1294,
+      "lineEnd": 1327,
+      "assetRefs": [],
+      "excerptSha256": "b60bc017b56f430574904336bbb8df71bce674827703b57db5610528d7d742a0"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000089"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "前馈网络层"
+      ],
+      "lineStart": 1328,
+      "lineEnd": 1340,
+      "assetRefs": [
+        "parts/part-0001/images/e775e46795ee841e6e3fc32fe6ad3954dd6b3c858ee1d06fe144597fa6b71c15.jpg"
+      ],
+      "excerptSha256": "1218faa8f83f6dafcac5b6cc1fd3da4045dfa17f5bf197b6e349b860b644fb07"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000090"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "编码器"
+      ],
+      "lineStart": 1341,
+      "lineEnd": 1350,
+      "assetRefs": [],
+      "excerptSha256": "9f64f0e96feebfcd39ffdf3a181e111b872bc33b63b1c9e72e3334ca0b66a7f3"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000091"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "解码器"
+      ],
+      "lineStart": 1351,
+      "lineEnd": 1368,
+      "assetRefs": [],
+      "excerptSha256": "abfc9c696481ad7cf04779300a276296fe88a973b4f525d96c3c7442d4dbd82f"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000100"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "主流架构"
+      ],
+      "lineStart": 1805,
+      "lineEnd": 1815,
+      "assetRefs": [
+        "parts/part-0002/images/2260ee8e227d630d56e77560df17277b0fd57e7a90c0de68879bfb9e62aeab8d.jpg",
+        "parts/part-0002/images/a22d07dffeb57dc6ebf8485749866183aea2538d3f0694f75cb8841c30976882.jpg",
+        "parts/part-0002/images/677555354afa33421e59e08fc2125d3097969e3f311052288100e83eda0e4b9e.jpg"
+      ],
+      "excerptSha256": "beb6507fe48f11ca69f8195f5c03321e4af67fd56a8e69f6b7985c41c57b2372"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000101"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "编码器-解码器架构"
+      ],
+      "lineStart": 1816,
+      "lineEnd": 1819,
+      "assetRefs": [],
+      "excerptSha256": "96cf22bebfe82cd606d1e33a595e0ec9eb52443ce12caf1c49905b10d0ca539f"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000102"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "因果解码器架构"
+      ],
+      "lineStart": 1820,
+      "lineEnd": 1823,
+      "assetRefs": [],
+      "excerptSha256": "f88ade982f1a4b9810660728499ef8814909ad369dbba600cde24e9d473aa773"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000103"
+      ],
+      "headingPath": [
+        "大语言模型",
+        "前缀解码器架构"
+      ],
+      "lineStart": 1824,
+      "lineEnd": 1827,
+      "assetRefs": [],
+      "excerptSha256": "25ae526e8fdbb7abbd09f71f481280345717b79e1b23543d39111fcfcc20fe61"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    2224,
+    2341
+  ],
+  "scale": 0.96
+}

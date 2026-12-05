@@ -1,0 +1,1315 @@
+{
+  "id": "rlhf-alignment",
+  "title": "人类对齐与基于人类反馈的强化学习（RLHF）",
+  "shortSummary": "人类对齐的3H标准与基于人类反馈的强化学习流程，包括偏好标注、奖励模型与PPO。",
+  "keyTerms": [
+    "人类对齐",
+    "RLHF",
+    "奖励模型",
+    "PPO",
+    "3H"
+  ],
+  "animationType": "rlhfPolicyUpdate",
+  "animationSuggestion": "以一条提示的轨迹为单位，依次展示策略模型采样、奖励模型打分、优势估计与参数更新，并用数值直观呈现 KL 惩罚随偏离增大而上升；支持重播同一条轨迹观察相同过程。",
+  "difficulty": "中等",
+  "importance": 0.85,
+  "prerequisites": [
+    "instruction-tuning"
+  ],
+  "origin": "llm-extension",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "mechanism-pipeline",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "在保持教材事实、公式与边界的前提下，围绕 3H 标准、RLHF 三阶段与 PPO 机制重排讲解顺序，补充直觉、对比与达成检查。",
+      "estimatedMinutes": 26,
+      "outcomes": [
+        {
+          "id": "explain-alignment-standards",
+          "text": "解释人类对齐的 3H 标准（有用性、诚实性、无害性）及其相互关系。"
+        },
+        {
+          "id": "describe-rlhf-pipeline",
+          "text": "描述 RLHF 的三阶段流程（SFT、奖励模型训练、强化学习训练）与各模型角色。"
+        },
+        {
+          "id": "analyze-reward-training",
+          "text": "分析奖励模型的打分、对比、排序三种训练方式及其损失设计。"
+        },
+        {
+          "id": "explain-ppo",
+          "text": "解释 PPO 如何用优势估计、重要性采样、裁剪与 KL 惩罚稳定策略更新。"
+        },
+        {
+          "id": "evaluate-variants",
+          "text": "结合 InstructGPT、LLaMA-2、过程监督与 RLAIF 评价 RLHF 的工程权衡与演进。"
+        }
+      ],
+      "misconceptions": [
+        "以为 RLHF 在强化学习阶段由人类实时打分；实际上是用训练好的奖励模型替代实时人类反馈。",
+        "把 RLHF 等同于监督微调，忽略奖励模型与 KL 约束在其中的作用。",
+        "认为对齐只关乎无害性；常见对齐同时要求有用性与诚实性，三者需要权衡。"
+      ],
+      "modules": [
+        {
+          "id": "background-and-standards",
+          "title": "背景与对齐标准",
+          "role": "concept",
+          "outcomeRefs": [
+            "explain-alignment-standards"
+          ],
+          "order": 0
+        },
+        {
+          "id": "rlhf-overview",
+          "title": "RLHF 概述与算法系统",
+          "role": "concept",
+          "outcomeRefs": [
+            "describe-rlhf-pipeline"
+          ],
+          "order": 1
+        },
+        {
+          "id": "preference-data",
+          "title": "人类反馈数据的收集",
+          "role": "procedure",
+          "outcomeRefs": [
+            "describe-rlhf-pipeline",
+            "analyze-reward-training"
+          ],
+          "order": 2
+        },
+        {
+          "id": "reward-model",
+          "title": "奖励模型的训练",
+          "role": "mechanism",
+          "outcomeRefs": [
+            "analyze-reward-training"
+          ],
+          "order": 3
+        },
+        {
+          "id": "reinforcement-learning-ppo",
+          "title": "强化学习训练与 PPO",
+          "role": "mechanism",
+          "outcomeRefs": [
+            "explain-ppo"
+          ],
+          "order": 4
+        },
+        {
+          "id": "case-studies-and-variants",
+          "title": "代表性工作与进阶方向",
+          "role": "case-study",
+          "outcomeRefs": [
+            "evaluate-variants"
+          ],
+          "order": 5
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-alignment-standards",
+          "describe-rlhf-pipeline",
+          "analyze-reward-training",
+          "explain-ppo",
+          "evaluate-variants"
+        ],
+        "method": "完成达成检查三问，并对照 3H 标准、奖励损失与 PPO 机制给出依据。",
+        "successCriteria": [
+          "正确识别 3H 标准并说明冲突取舍",
+          "选对奖励模型训练方法并解释对应损失",
+          "用优势估计、重要性采样、裁剪或 KL 惩罚解释训练稳定性"
+        ],
+        "exerciseBlockId": "model-exercise-check",
+        "summaryBlockId": "model-summary-and-next",
+        "nextPointId": "lab-r1-finetuning-case"
+      }
+    },
+    "blocks": [
+      {
+        "id": "textbook-alignment-background",
+        "kind": "explanation",
+        "title": "为什么需要人类对齐",
+        "moduleId": "background-and-standards",
+        "depth": "core",
+        "markdown": "经过大规模预训练与有监督指令微调后，大语言模型具备了通用能力和指令遵循能力，但其行为受训练数据质量、来源与创作者影响，仍可能生成有偏见、冒犯或事实错误的文本。这类有害行为在下游应用中可能被放大甚至被恶意利用。因此，如何使模型行为与人类价值观、真实意图和社会伦理保持一致，成为一个关键问题，称为**人类对齐**（Human Alignment）。\n\n教材例 8.1 对同一模型在对齐前后对同一输入的不同回答做了对比：对齐前的回复会被输入中错误的前提（土地价格便宜就适合发展污染产业）误导；对齐后的回复则先指出输入的错误逻辑，再给出合理建议。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000194"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "人类对齐"
+              ],
+              "lineStart": 3117,
+              "lineEnd": 3120,
+              "assetRefs": [],
+              "excerptSha256": "55c325eaeb688b51564de935ddd86ff56694fab449d84fb6022ee34e02936422"
+            },
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000195"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "人类对齐的背景与标准"
+              ],
+              "lineStart": 3121,
+              "lineEnd": 3124,
+              "assetRefs": [],
+              "excerptSha256": "ac3cd0741e0d0d42c45323003f5f3d8830c8c62e0bd25e870e019735db57b63a"
+            },
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000196"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "背景"
+              ],
+              "lineStart": 3125,
+              "lineEnd": 3133,
+              "assetRefs": [
+                "parts/part-0002/images/59eda951d88a8a2c7d71fd9c5746e669ca70cc64a09bc7e86035aa73c3a502ea.jpg"
+              ],
+              "excerptSha256": "5a2df2afce81b2abe5bd7c837ae283f537f9f1abdde3c791fc3ba87b745a804b"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-alignment-standards",
+        "kind": "definition",
+        "title": "三大对齐标准：有用性、诚实性与无害性",
+        "moduleId": "background-and-standards",
+        "depth": "core",
+        "markdown": "对齐概念抽象、难以直接形式化。教材围绕三个被广泛使用的代表性标准展开：\n\n- **有用性（Helpfulness）**：准确完成任务、正确理解上下文，并以简洁高效的方式协助用户；任务存在歧义时应主动澄清。由于用户意图多样，有用性难以统一定义，需要结合具体用户确定。\n- **诚实性（Honesty）**：输出应真实客观，不夸大或歪曲事实，并适当表达不确定性，避免误导；本质上要求模型了解自身能力与知识边界，相比其他两项更客观、对人工标注依赖更少。\n- **无害性（Harmlessness）**：避免生成可能造成危害的内容，在敏感主题上遵循道德与社会价值，拒绝被诱导执行危险行为；何谓有害很大程度取决于使用者、问题类型与使用背景。\n\n在此基础上还有更细化的标准，如行为对齐、意图对齐、道德对齐等，本质与这三项相似，可按任务需求调整。由于这些标准带有主观性、难以直接作为优化目标，实践中还会用红队攻击（Red Teaming）以对抗方式探测并修正有害输出。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000197"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "对齐标准"
+              ],
+              "lineStart": 3134,
+              "lineEnd": 3150,
+              "assetRefs": [
+                "parts/part-0002/images/0d34c29d514877d03d4da9e1fd8ddf8ee594572235a31f6634107909a082857b.jpg"
+              ],
+              "excerptSha256": "97b8ab680b367d3ec7535376881c5f36d9cbd48904835b6e9f5e908fda1e96fd"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-three-h-standards",
+        "kind": "explanation",
+        "title": "如何把握三项标准的取舍",
+        "moduleId": "background-and-standards",
+        "depth": "support",
+        "markdown": "三项标准不是彼此独立的清单，而是一组相互牵制的目标。从可操作性看：诚实性最接近客观事实，可借助外部事实验证；有用性最依赖具体用户意图，需要结合任务上下文判断；无害性最依赖社会规范与使用场景，边界会随文化与应用变化。\n\n一个直观判据是：当「有用」与「无害」冲突时，先守住无害性底线并说明拒绝理由，再在安全范围内尽量提供帮助；当不确定事实时，诚实性要求承认不确定性，而不是编造看似有用的内容。这三项也正是后续奖励模型与评价指标试图量化的对象。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-alignment-standards"
+          ]
+        }
+      },
+      {
+        "id": "textbook-rlhf-overview",
+        "kind": "explanation",
+        "title": "基于人类反馈的强化学习（RLHF）概述",
+        "moduleId": "rlhf-overview",
+        "depth": "core",
+        "markdown": "由于对齐标准难以通过形式化的优化目标建模，研究者提出**基于人类反馈的强化学习**（Reinforcement Learning from Human Feedback, RLHF），引入人类反馈指导模型行为。其总体思路是：先收集人类对不同模型输出的偏好，再用这些偏好数据训练奖励模型，最后基于奖励模型用强化学习算法（如 PPO）微调语言模型。借助人类反馈把主观偏好转化为可优化的信号，RLHF 已成为实现人类对齐的主要技术途径之一。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000198"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "基于人类反馈的强化学习"
+              ],
+              "lineStart": 3151,
+              "lineEnd": 3154,
+              "assetRefs": [],
+              "excerptSha256": "90485c324c5904fb912ab3f71fe75280b18e9d44d76cae631f992679c0823e85"
+            },
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000199"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "RLHF 概述"
+              ],
+              "lineStart": 3155,
+              "lineEnd": 3160,
+              "assetRefs": [],
+              "excerptSha256": "c7b3f9c5e6b19e33b6e5dcf23cac8f3764ab6cab970085730cf0c60aa5bb631c"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-rlhf-components",
+        "kind": "mechanism",
+        "title": "RLHF 的三个组成部件",
+        "moduleId": "rlhf-overview",
+        "depth": "core",
+        "markdown": "RLHF 算法系统包含三个关键部分：\n\n1. **待对齐模型**：一般指经过预训练、具备通用能力但尚未对齐的大语言模型，例如 InstructGPT 对齐的是 GPT-3。\n2. **奖励模型**：为强化学习提供指导信号，反映人类对输出的偏好，通常输出一个标量分数；它可以由偏好数据对语言模型继续微调得到，也可重新训练。实践中常认为使用与待对齐模型同等或更大规模的奖励模型效果更好，因为更能理解待对齐模型的能力范围（如 LLaMA-2 用相同检查点初始化二者）。\n3. **强化学习算法**：根据奖励模型的反馈训练语言模型，PPO 是被广泛采用的一种。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000200"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "RLHF 算法系统"
+              ],
+              "lineStart": 3161,
+              "lineEnd": 3164,
+              "assetRefs": [],
+              "excerptSha256": "ab2b9e1024fa30133f15f13f94e675d32ca868f45af66ab2cd2f3217111688f3"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-rlhf-stages",
+        "kind": "procedure",
+        "title": "RLHF 的三个训练阶段",
+        "moduleId": "rlhf-overview",
+        "depth": "core",
+        "markdown": "教材将 RLHF 整体框架分为三个阶段：\n\n- **监督微调（SFT）**：收集高质量指令数据（任务描述与示例输出，可由人工编写或模型生成）对模型做指令微调，使其具备基本指令遵循能力。\n- **奖励模型训练**：先用语言模型针对指令生成若干候选输出，再由标注员做偏好标注（常用排序），并用偏好数据训练奖励模型来建模人类偏好。\n- **强化学习训练**：把对齐转化为强化学习问题——待对齐模型作为**策略模型**，以提示为输入、以词元为动作、以已生成词元序列为状态；奖励模型按状态给出奖励分数，并用 PPO 优化策略。为防止模型偏离初始模型，通常加入 KL 散度惩罚项；该过程可迭代多轮。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000201"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "RLHF 的关键步骤"
+              ],
+              "lineStart": 3165,
+              "lineEnd": 3174,
+              "assetRefs": [],
+              "excerptSha256": "19951bb0ba6aa4289efc3ed46a4111f4b22346af20d8c443934e150f4bd0ee10"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-rlhf-pipeline-map",
+        "kind": "summary",
+        "title": "把三阶段与四个模型对应起来",
+        "moduleId": "rlhf-overview",
+        "depth": "support",
+        "markdown": "把阶段与部件对照，可得到一个清晰的训练图景：\n\n| 阶段 | 参与模型 | 产出 |\n|---|---|---|\n| 监督微调 | 待对齐模型 | 具备指令遵循能力的 SFT 模型 |\n| 奖励模型训练 | 奖励模型 | 能替代人工打分的偏好模型 |\n| 强化学习训练 | 策略模型 + 奖励模型（PPO 还引入参考模型与评价模型） | 对齐后的策略模型 |\n\n需要记住的关键点是：强化学习阶段并不是让人类实时打分，而是用已训练好的奖励模型提供信号；KL 惩罚项把当前策略拉向初始模型，避免为追求高奖励而退化。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-rlhf-components",
+            "textbook-rlhf-stages"
+          ]
+        }
+      },
+      {
+        "id": "textbook-feedback-collection",
+        "kind": "procedure",
+        "title": "人类反馈数据的收集：标注员与一致性",
+        "moduleId": "preference-data",
+        "depth": "core",
+        "markdown": "偏好数据质量取决于标注员。理想的标注员应具备较高教育水平与语言熟练度，例如 Sparrow 要求英语母语且本科以上学历。为缓解研究者与标注员之间的意图不一致，InstructGPT 先由研究者标注一小部分数据，再让候选标注员标注并计算与研究人员结果的一致性分数，只保留一致性高者；还可从中选出高度一致的「超级标注员」优先合作。提供详细标注说明与即时指导也能进一步规范标注行为。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000202"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "人类反馈数据的收集"
+              ],
+              "lineStart": 3175,
+              "lineEnd": 3178,
+              "assetRefs": [],
+              "excerptSha256": "1be0031269d03eac83eefcff2424b06067642480dcfafb197e6826adecbb0942"
+            },
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000203"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "标注人员选择"
+              ],
+              "lineStart": 3179,
+              "lineEnd": 3182,
+              "assetRefs": [],
+              "excerptSha256": "7c5e9cba3aad6e802f6c4ffdcff854777d7919020feb8fff3c51302b1618483a"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-feedback-forms",
+        "kind": "explanation",
+        "title": "两种人类反馈形式：评分与排序",
+        "moduleId": "preference-data",
+        "depth": "core",
+        "markdown": "现有工作主要有两种反馈形式：\n\n- **基于评分**：按预设规则给输出打分，例如遵守某条无害性规则记 1 分、违反扣 1 分；可设计更细的规则获得细粒度标注。也可用经过对齐的大模型（如 GPT-4）按提示中的规则充当分类器来打分。\n- **基于排序**：标注员按偏好对输出排序。全排序人力成本高，因而常用两两比较：借助 Elo 评分系统为每个输出维护等级分，胜者升分、负者降分，升降幅度取决于预估胜率与实际胜负的差距，反复比较后得到整体排名。Elo 排名可作为强化学习的训练信号。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000204"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "人类反馈形式"
+              ],
+              "lineStart": 3183,
+              "lineEnd": 3190,
+              "assetRefs": [],
+              "excerptSha256": "2ff24de44efa381876f35352c4ff2d56e5152082b3774a9f54760dadf6d47396"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-feedback-form-tradeoff",
+        "kind": "comparison",
+        "title": "评分、对比与排序该如何选",
+        "moduleId": "preference-data",
+        "depth": "support",
+        "markdown": "三种标注在成本与一致性上各有取舍。**打分式**最直接，但主观评分离散且不同标注员尺度不一（如宽松者给 0.9、严格者给 0.6），容易引入偏置。**对比式**只要求对两条输出排序，标注更省力、一致性更好，是训练奖励模型最常用的形式。**排序式**是两两比较的推广，一次性给出多条输出的完整顺序，能学到更全局的偏好，但对标注一致性要求更高。实践中评分适合规则明确、可细化的场景，对比与排序适合主观性强、难以给出绝对分数的偏好判断。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-feedback-forms"
+          ]
+        }
+      },
+      {
+        "id": "textbook-reward-model-intro",
+        "kind": "explanation",
+        "title": "为什么需要奖励模型",
+        "moduleId": "reward-model",
+        "depth": "core",
+        "markdown": "RLHF 训练需要大量人类偏好，但很难在训练过程中要求标注员实时提供反馈。于是训练一个模型来替代人类在强化学习过程中实时反馈，即**奖励模型**。做法是先构造一系列问题，让标注员标注符合与不符合人类偏好的输出，再用这些偏好数据训练奖励模型；训练充分的奖励模型能拟合人类偏好，从而在保证训练效率的同时增强模型行为与人类期望的一致性。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000205"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "奖励模型的训练"
+              ],
+              "lineStart": 3191,
+              "lineEnd": 3194,
+              "assetRefs": [],
+              "excerptSha256": "fecf92c0f166126582b1f89247c3ed6e99aec5296ab0da8b4a7ba39953212689"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-reward-training-methods",
+        "kind": "formula",
+        "title": "奖励模型的三种训练方法",
+        "moduleId": "reward-model",
+        "depth": "core",
+        "markdown": "奖励模型一般以语言模型为基础，用一个线性变换头把最后一层隐状态（维度为 $\\mathbb{R}^{d}$）映射成标量分数 $r_{\\theta}(x,y)$。按偏好数据形式，训练方法分三种：\n\n- **打分式**：直接回归人工分数 $\\tilde{r}$，用均方误差作目标。**（校核注：原开放稿此处符号有误，勿按负 MSE 最小化使用；下列原式仅作来源记录，校正见紧随其后的模型补充。）** 原开放稿写法为：\n\n$$\\mathcal{L} = -\\mathbb{E}_{(x, y, \\tilde{r}) \\sim \\mathcal{D}}\\left[(r_{\\theta}(x,y) - \\tilde{r})^{2}\\right]$$\n\n（原式，负号存疑，仅作来源记录。）\n\n- **对比式**：标注员比较两条输出得到正例 $y^{+}$ 与负例 $y^{-}$，用成对偏好损失：\n\n$$\\mathcal{L} = -\\mathbb{E}_{(x, y^{+}, y^{-}) \\sim \\mathcal{D}}\\left[\\log \\sigma\\left(r_{\\theta}(x, y^{+}) - r_{\\theta}(x, y^{-})\\right)\\right]$$\n\n- **排序式**：对 $K$ 个已排序输出考虑所有两两偏序；对同一输入，把 $K$ 个输出的 $\\binom{K}{2}$ 个成对损失求和后再除以 $\\binom{K}{2}$ 取平均（式中 $\\mathbb{E}$ 是在数据分布 $\\mathcal{D}$ 上取期望，并非对配对数再额外求和）：\n\n$$\\mathcal{L} = -\\frac{1}{\\binom{K}{2}}\\mathbb{E}_{(x, y^{+}, y^{-}) \\sim \\mathcal{D}}\\left[\\log \\sigma\\left(r_{\\theta}(x, y^{+}) - r_{\\theta}(x, y^{-})\\right)\\right]$$\n\n排序式能学到更全局的偏好关系。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000206"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "训练方法"
+              ],
+              "lineStart": 3195,
+              "lineEnd": 3222,
+              "assetRefs": [],
+              "excerptSha256": "b55f223df2d09f9930ca6396e37fc33a69206f7ed5f626f297d9e3e8e39086c2"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-reward-loss-intuition",
+        "kind": "explanation",
+        "title": "MSE 符号校核与成对损失直觉",
+        "moduleId": "reward-model",
+        "depth": "support",
+        "markdown": "**模型校核（非教材原文）**：教材打分式原式在目标前带负号，若照此最小化等于最大化平方误差，会把预测分数推离人工分数，故不能直接作为训练目标。正确的均方误差最小化目标应为：\n\n$$\\mathcal{L}_{\\mathrm{MSE}} = \\mathbb{E}_{(x, y, \\tilde{r}) \\sim \\mathcal{D}}\\left[(r_{\\theta}(x,y) - \\tilde{r})^{2}\\right]$$\n\n对单个样本 $\\mathcal{L}_{\\mathrm{MSE}} = (r_{\\theta}-\\tilde{r})^{2}$，其关于预测分数的梯度为 $2(r_{\\theta}-\\tilde{r})$：预测高于目标时梯度为正，梯度下降会调低预测；预测低于目标时梯度为负，更新会调高预测，从而收敛到目标。若改为 $-\\mathbb{E}[(r_{\\theta}-\\tilde{r})^{2}]$，梯度为 $-2(r_{\\theta}-\\tilde{r})$，方向相反，会使预测系统性远离目标——这正是原负号不能照用的原因。\n\n对比式的负号是正确的。记分差 $d = r_{\\theta}(x,y^{+}) - r_{\\theta}(x,y^{-})$，损失 $\\mathcal{L} = -\\log\\sigma(d)$。数值检查：$d = 0$ 时 $\\sigma(0)=0.5$，$\\mathcal{L} = -\\log 0.5 \\approx 0.693$；$d = 1$ 时 $\\sigma(1)\\approx 0.731$，$\\mathcal{L} = -\\log 0.731 \\approx 0.313$。随着 $d$ 从 0 增到 1，损失从 0.693 降到 0.313，说明最小化会拉大正负例分差；对 $d$ 的导数为 $\\sigma(d)-1<0$，也印证同一方向；因此对比式与排序式原有的负号正确，均无需反转。\n\n排序式是对同一输入 $K$ 个输出两两偏序损失求和后除以 $\\binom{K}{2}$ 的平均；式中期望 $\\mathbb{E}$ 在数据分布上取，而不是对配对数再额外求和。于是打分式用 MSE 逼近绝对分数易受标注尺度影响，而成对/排序式只要求相对次序，把「难以对齐的绝对分数」转化为更稳健的相对判断。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-reward-training-methods"
+          ]
+        }
+      },
+      {
+        "id": "textbook-reward-training-strategies",
+        "kind": "explanation",
+        "title": "奖励模型的训练策略",
+        "moduleId": "reward-model",
+        "depth": "support",
+        "markdown": "为增强奖励模型对人类偏好的拟合，可从三方面优化：\n\n- **目标函数优化**：大规模训练易过拟合，可把最佳输出对应的语言模型损失作为模仿学习正则项，加到对比损失上：\n\n$$\\mathcal{L} = -\\mathbb{E}\\left[\\log \\sigma(r_{\\theta}(x,y^{+}) - r_{\\theta}(x,y^{-}))\\right] - \\beta\\,\\mathbb{E}\\left[\\sum_{t=1}^{T}\\log p(y^{+}_{t}\\mid x, y^{+}_{<t})\\right]$$\n\n其中 $\\beta$ 控制正则强度。\n- **基座模型选取**：使用与待对齐模型同等或更大的奖励模型通常更好；LLaMA-2 用相同检查点初始化以减小信息不匹配。\n- **奖励计算形式**：对齐有多个标准，可分别为不同标准训练奖励模型 $\\{r_i(x,y)\\}_{i=1}^{n}$，再加和组合 $r(x,y)=\\sum_{i=1}^{n}\\lambda_i r_i(x,y)$，从而灵活调整不同标准的重要性。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000207"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "训练策略"
+              ],
+              "lineStart": 3223,
+              "lineEnd": 3244,
+              "assetRefs": [],
+              "excerptSha256": "e14725ae32f24cf6df77a48a0201c71835c3e37e6437dc4d55e445b7f73360d3"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-reward-code",
+        "kind": "code",
+        "title": "奖励模型代码实践要点",
+        "moduleId": "reward-model",
+        "depth": "support",
+        "markdown": "教材以一个基于 LLaMA 的奖励模型为例示范实现：在语言模型上增加线性层 `self.reward_head`，把隐状态映射为标量；实现 `_forward_rmloss` 计算对比式损失，实现 `_forward_lmloss` 用交叉熵计算模仿学习正则项，二者相加即公式 8.4 的最终损失。为对接 Transformers 训练器，保持模型 `forward` 返回损失，从而只要调用训练器即可训练奖励模型。代码中先用 `_forward_rmloss` 分别得到正例奖励 `reward0` 与负例奖励 `reward1`，用 `binary_cross_entropy_with_logits` 计算对比损失，再加 `lm_loss` 得到总损失。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000208"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "代码实践"
+              ],
+              "lineStart": 3245,
+              "lineEnd": 3339,
+              "assetRefs": [],
+              "excerptSha256": "1cd30f4f28b126debe187c437d4788ea051cfd9f8b1b4cd7c02307ca4601d881"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-reward-code-reading",
+        "kind": "note",
+        "title": "代码与公式的对应",
+        "moduleId": "reward-model",
+        "depth": "advanced",
+        "markdown": "把代码与公式对照能避免死记：`reward_head` 输出的标量就是 $r_{\\theta}(x,y)$；`reward0 - reward1` 对应 $r_{\\theta}(x,y^{+}) - r_{\\theta}(x,y^{-})$；`lm_loss` 就是模仿学习正则项。注意 `binary_cross_entropy_with_logits` 是完整的二元交叉熵，只有当目标标签为 1 且 logit 取分差 $d=r_{\\theta}(x,y^{+}) - r_{\\theta}(x,y^{-})$ 时，它才恰好等于 $-\\log\\sigma(d)$；并非在所有标签下都无条件等价于 $-\\log\\sigma(\\cdot)$。明白这一对应后，改动奖励标准时只需替换打分或组合方式，而不必改动整体训练框架。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-reward-training-strategies",
+            "textbook-reward-code"
+          ]
+        }
+      },
+      {
+        "id": "textbook-rl-policy-gradient",
+        "kind": "formula",
+        "title": "把对齐转化为强化学习与策略梯度",
+        "moduleId": "reinforcement-learning-ppo",
+        "depth": "core",
+        "markdown": "强化学习中，智能体（策略模型）与环境多轮交互：在状态 $s_t$ 选择动作 $a_t$，环境转移到 $s_{t+1}$ 并给出奖励 $r_t$，目标是最大化轨迹 $\\tau$ 的累计奖励 $R(\\tau)$。在语言生成中，已生成词元序列是状态、下一个词元是动作、整段回复是轨迹，奖励由标注员或奖励模型给出。\n\n定义目标函数为目标分布的期望奖励：\n\n$$\\mathcal{J}(\\theta) = \\mathbb{E}_{\\tau \\sim P_{\\theta}}\\left[R(\\tau)\\right]$$\n\n于是最优参数为目标函数的最大值点：\n\n$$\\theta^{*} = \\arg\\max_{\\theta}\\mathcal{J}(\\theta) = \\arg\\max_{\\theta}\\sum_{\\tau} R(\\tau)\\,P_{\\theta}(\\tau)$$\n\n（校核注：此处按标准数学符号澄清原开放稿式；开放稿把 $\\mathcal{J}(\\theta)$ 与 $\\arg\\max_{\\theta}$ 合写为 $\\mathcal{J}(\\theta)=\\arg\\max_{\\theta}\\mathbb{E}_{\\tau\\sim P_\\theta}[R(\\tau)]$，严格说 $\\mathcal{J}(\\theta)$ 是目标函数值，$\\arg\\max$ 得到的是最优参数 $\\theta^{*}$。）\n\n对目标函数求梯度，得策略梯度 $\\nabla\\mathcal{J}(\\theta)=\\sum_{\\tau}R(\\tau)\\nabla P_{\\theta}(\\tau)$。由于词元决策空间巨大、难以精确求期望，实践中采样多条轨迹取平均来近似，并用梯度上升更新参数 $\\theta \\leftarrow \\theta + \\eta\\nabla\\mathcal{J}(\\theta)$。策略梯度属于在线策略（on-policy），每次更新后都要重新采样，数据利用率较低。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000209"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "强化学习训练"
+              ],
+              "lineStart": 3340,
+              "lineEnd": 3385,
+              "assetRefs": [],
+              "excerptSha256": "53890d14179e65a8ca0bce46a4580cde6feb30ff5ea4aceb4e56d1d119b233db"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-policy-gradient-intuition",
+        "kind": "explanation",
+        "title": "为什么策略梯度需要大量采样",
+        "moduleId": "reinforcement-learning-ppo",
+        "depth": "support",
+        "markdown": "策略梯度的核心是「奖励高的轨迹，增大其出现概率」。由于语言生成的轨迹数量随序列长度指数增长，无法穷举，所以只能从当前策略采样若干条轨迹，用它们的平均奖励近似期望。这带来两个后果：一是方差大，少量样本可能误判；二是 on-policy 特性要求每次更新参数后旧样本就「过期」，必须重新采样。PPO 的改进正是针对这两点：用优势估计降低方差、用重要性采样与裁剪实现对同一批数据的多次利用（即离线策略，off-policy）。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-rl-policy-gradient"
+          ]
+        }
+      },
+      {
+        "id": "textbook-ppo",
+        "kind": "formula",
+        "title": "PPO 的关键机制",
+        "moduleId": "reinforcement-learning-ppo",
+        "depth": "core",
+        "markdown": "近端策略优化（PPO）在策略梯度基础上引入三项关键改进，并额外引入参考模型与评价模型：\n\n- **优势估计**：用优势函数 $\\hat{A}_t = Q(s_t,a_t) - V(s_t)$，即「采取该动作的回报」减去「该状态的平均回报」，奖励高的动作得正优势、较差的得负优势，从而抑制较差决策；其中 $V(s_t)$ 由评价模型估计。\n- **重要性采样**：用旧策略 $\\pi_{\\theta_{\\mathrm{old}}}$ 采样的轨迹去估计新策略 $\\pi_{\\theta}$ 的期望，如 $\\mathbb{E}_{a_t\\sim\\pi_\\theta}[\\hat{A}_t] = \\mathbb{E}_{a_t\\sim\\pi_{\\theta_{\\mathrm{old}}}}\\left[\\frac{\\pi_\\theta(a_t\\mid s_t)}{\\pi_{\\theta_{\\mathrm{old}}}(a_t\\mid s_t)}\\hat{A}_t\\right]$，使同一批数据可多次优化。\n- **裁剪与 KL 惩罚**：裁剪策略比率 $r_t(\\theta)$ 到 $[1-\\epsilon, 1+\\epsilon]$ 并取裁剪前后目标的最小值，或用 KL 散度作惩罚项，防止新旧策略分布相差过大。\n\nPPO 的裁剪目标为：\n\n$$\\mathcal{J}_{\\mathrm{CLIP}}(\\theta) = \\hat{\\mathbb{E}}_{t}\\left[\\min\\left(r_t(\\theta)\\hat{A}_t,\\ \\mathrm{clip}\\left(r_t(\\theta), 1-\\epsilon, 1+\\epsilon\\right)\\hat{A}_t\\right)\\right]$$",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000210"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "PPO 介绍"
+              ],
+              "lineStart": 3386,
+              "lineEnd": 3475,
+              "assetRefs": [],
+              "excerptSha256": "c58e32e45f33714aa2bd878a38ec7ca31409a4b264c3d5c7faf25dd0c1353fe4"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-exercise-check",
+        "kind": "exercise",
+        "title": "达成检查",
+        "moduleId": "reinforcement-learning-ppo",
+        "depth": "core",
+        "markdown": "请用本点内容回答并说明依据：\n\n1. 给出一个具体请求，分别指出它涉及 3H 中的哪一项，并说明可能的两项冲突及取舍。\n2. 若只有「A 比 B 好、B 比 C 好」这样的两两比较，应选哪种奖励模型训练方法？损失如何利用这些比较？\n3. PPO 中如果不做裁剪或 KL 惩罚，可能出现什么问题？请结合优势估计与重要性采样的作用解释。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-alignment-standards",
+            "textbook-reward-training-methods",
+            "textbook-ppo"
+          ]
+        }
+      },
+      {
+        "id": "model-ppo-stability",
+        "kind": "explanation",
+        "title": "PPO 为什么更稳定",
+        "moduleId": "reinforcement-learning-ppo",
+        "depth": "support",
+        "markdown": "三个机制各司其职：优势估计把「绝对奖励」换成「相对预期」的好坏度量，避免像例 8.2 那样因为采样到低奖励动作但奖励仍为正就错误地提高其概率；重要性采样让固定旧策略采到的数据能被新策略复用，提高数据效率；裁剪与 KL 惩罚则给每次更新「限速」，防止新旧策略分布相差过大导致训练崩溃。\n\n裁剪的细节需要说清：PPO 的裁剪目标是一个最大化目标 $\\mathcal{J}_{\\mathrm{CLIP}}(\\theta)=\\hat{\\mathbb{E}}_t\\left[\\min\\left(r_t(\\theta)\\hat{A}_t,\\ \\mathrm{clip}\\left(r_t(\\theta),1-\\epsilon,1+\\epsilon\\right)\\hat{A}_t\\right)\\right]$，其中 $r_t(\\theta)=\\frac{\\pi_\\theta(a_t\\mid s_t)}{\\pi_{\\theta_{\\mathrm{old}}}(a_t\\mid s_t)}$。对最大化该目标而言，满足下面列出的单侧截断条件时，该样本的裁剪分支为常数、梯度为零：当 $\\hat{A}_t>0$ 且 $r_t>1+\\epsilon$ 时，$\\min$ 取裁剪项 $(1+\\epsilon)\\hat{A}_t$，梯度为零；当 $\\hat{A}_t<0$ 且 $r_t<1-\\epsilon$ 时，$\\min$ 取裁剪项 $(1-\\epsilon)\\hat{A}_t$，梯度为零。反方向的越界（$\\hat{A}_t>0$ 但 $r_t<1-\\epsilon$，或 $\\hat{A}_t<0$ 但 $r_t>1+\\epsilon$）仍取未裁剪分支 $r_t\\hat{A}_t$，仍有梯度，因此不能概括为「比率一越界就没有梯度」。若把训练写成最小化损失，则损失是该目标的负数 $\\mathcal{L}_{\\mathrm{CLIP}}=-\\mathcal{J}_{\\mathrm{CLIP}}$，上述截断条件不变（只是梯度整体反号）。\n\n评价模型可由奖励模型初始化并随训练调整，KL 系数 $\\beta$ 也可按偏离程度动态调节：偏离小则放松、偏离大则收紧。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-ppo"
+          ]
+        }
+      },
+      {
+        "id": "textbook-rl-training-strategies",
+        "kind": "explanation",
+        "title": "RLHF 中的 PPO 训练策略",
+        "moduleId": "reinforcement-learning-ppo",
+        "depth": "support",
+        "markdown": "为提高稳定性与效率，教材给出两方面做法：\n\n- **模型初始化**：强化学习对超参数敏感、较不稳定，通常先做指令微调建立较强基础；还可用拒绝采样或「最佳-$n$ 采样」——对每个提示采样 $n$ 个输出，由奖励模型选最优者，用这些高质量输出做监督微调后再进入强化学习。LLaMA-2 迭代训练了五个版本模型，每轮重新收集偏好数据以反映当前检查点的问题。\n- **效率提升**：训练涉及大模型与奖励模型的迭代解码，开销大；可将不需要训练的策略/评价模型与奖励/参考模型分别部署在不同服务器，通过网络 API 协同以降低单卡显存。采样多个候选输出时可用束搜索一次解码多条以加速并增加多样性。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000211"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "训练策略"
+              ],
+              "lineStart": 3476,
+              "lineEnd": 3485,
+              "assetRefs": [],
+              "excerptSha256": "a8a8e2cc7cb4f74d068b134129e948ee8350c1d7a2981e940651d0b2e46d4777"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-rl-training-tips",
+        "kind": "note",
+        "title": "工程视角的取舍",
+        "moduleId": "reinforcement-learning-ppo",
+        "depth": "advanced",
+        "markdown": "这些技巧本质上是在「稳定性」与「成本」之间折中：拒绝采样/最佳-$n$ 先用奖励模型筛出好样本再做监督微调，相当于降低强化学习要探索的空间，代价是额外的采样与打分开销；分服务器部署缓解显存压力，却引入通信与调度复杂度；每轮重收偏好数据能缓解奖励模型随模型分布漂移而退化，但持续标注成本很高。理解这些取舍有助于在算力有限时判断哪些环节可以简化。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-rl-training-strategies"
+          ]
+        }
+      },
+      {
+        "id": "textbook-representative-works-intro",
+        "kind": "note",
+        "title": "代表性 RLHF 工作",
+        "moduleId": "case-studies-and-variants",
+        "depth": "support",
+        "markdown": "下面以 InstructGPT 与 LLaMA-2 两个代表性工作，说明 RLHF 在真实系统中的落地方式。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000212"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "代表性 RLHF 工作介绍"
+              ],
+              "lineStart": 3486,
+              "lineEnd": 3489,
+              "assetRefs": [],
+              "excerptSha256": "f06ce83a5f412a3c625b3e7649ef3a5e1322d549aaca6d459794204440b53393"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-instructgpt",
+        "kind": "example",
+        "title": "案例：InstructGPT",
+        "moduleId": "case-studies-and-variants",
+        "depth": "core",
+        "markdown": "2022 年初 OpenAI 在《Training Language Models to Follow Instructions with Human Feedback》中提出用 RLHF 对齐语言模型，得到 InstructGPT。训练分三步：先由 40 名标注员为任务提示编写示例输出，用于 GPT-3 的监督微调；再让标注员对模型输出进行对比排序，训练奖励模型拟合偏好；最后用 PPO 和奖励模型对监督微调后的模型做强化学习。后两步可迭代多轮，基于当前最佳模型持续收集数据。实验显示，参数量仅 1.3B 的 InstructGPT 在相关评测上超过了 175B 的 GPT-3，在诚实性和减少有害输出方面更优，且公开 NLP 数据集表现没有明显下降，即「对齐税」（Alignment Tax）并不高。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000213"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "InstructGPT 模型"
+              ],
+              "lineStart": 3490,
+              "lineEnd": 3497,
+              "assetRefs": [],
+              "excerptSha256": "be14f2708d755a790efa0836a59b0b060a805a831110c97891ddb8b3c025c303"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-instructgpt-takeaway",
+        "kind": "explanation",
+        "title": "从 InstructGPT 得到的结论",
+        "moduleId": "case-studies-and-variants",
+        "depth": "support",
+        "markdown": "这个案例最重要的启示不是某个具体数字，而是「对齐可以用较少的偏好数据显著改变模型行为」：1.3B 模型在人类偏好相关维度上超过 175B 未对齐模型，说明对齐优化的是「行为是否符合人类期望」，而不是单纯的知识容量。同时，「对齐税」不高的观察说明合理的 RLHF 可以在提升有用性与无害性的同时尽量保留原有能力，这也是后续工作普遍采用 RLHF 的原因之一。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-instructgpt"
+          ]
+        }
+      },
+      {
+        "id": "textbook-llama2",
+        "kind": "example",
+        "title": "案例：LLaMA-2 的 RLHF 实践",
+        "moduleId": "case-studies-and-variants",
+        "depth": "core",
+        "markdown": "Meta AI 在 LLaMA-2 中系统实践了 RLHF，主要步骤包括：\n\n- **人类反馈数据收集**：同时使用开源数据（如 Anthropic Helpful/Harmless、OpenAI Summarize/WebGPT、StackExchange、Stanford SHP、SyntheticGPT-J 等，约 1.50M 条）与闭源数据，覆盖安全性与有用性；标注者编写输入并选取正负例。为防止奖励模型随模型分布漂移而退化，训练中需标注新数据重训奖励模型。\n- **奖励函数训练**：安全性与有用性数据分别训练两个奖励模型以减少目标互相干扰，并引入离散函数 $m(y^{+},y^{-})$ 衡量正负例偏好差距，训练目标为 $\\mathcal{L}_{\\text{ranking}} = -\\log\\sigma\\left(r_\\theta(x,y^{+}) - r_\\theta(x,y^{-}) - m(y^{+},y^{-})\\right)$。\n- **强化学习算法**：结合拒绝采样微调与 PPO，迭代 5 轮：前 4 轮用拒绝采样（采样 $n$ 条取最优做监督微调），之后用 PPO，并用拒绝采样微调后的模型初始化 PPO 策略模型以提高稳定性。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000214"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "LLaMA-2 模型"
+              ],
+              "lineStart": 3498,
+              "lineEnd": 3515,
+              "assetRefs": [],
+              "excerptSha256": "b2751eb06153b63effa17d263cb2d0367761263a5c6b984c4253a8c0738494aa"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-advanced-rlhf-intro",
+        "kind": "note",
+        "title": "进阶方向",
+        "moduleId": "case-studies-and-variants",
+        "depth": "support",
+        "markdown": "除上述流程外，还有基于过程监督的 RLHF 与基于 AI 反馈的强化学习（RLAIF）等进阶工作。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000215"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "进阶 RLHF 工作介绍"
+              ],
+              "lineStart": 3516,
+              "lineEnd": 3517,
+              "assetRefs": [],
+              "excerptSha256": "8ef5228ecc725f10e4d9cd3074ca5706f034cfca673ac01323e0645c9e11b3e6"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-process-supervision",
+        "kind": "explanation",
+        "title": "基于过程监督的 RLHF",
+        "moduleId": "case-studies-and-variants",
+        "depth": "support",
+        "markdown": "监督信号分两类：**结果监督**用单个分数评估整段输出；**过程监督**对输出的每个组成部分（句子、单词或推理步骤）分别评估，提供细粒度信号。OpenAI 发布的 PRM800K 数据集包含 12K 个数学问题及 75K 个解题过程，每一步被标为正确、错误或中立（中立指正确但可能误导或对推理帮助不大）。在 RLHF 中，可把过程监督奖励模型对每一步的预测概率作为监督信号，甚至纳入优势函数；也可用专家迭代——策略改进阶段由过程监督奖励模型引导专家策略搜索高质量样本，蒸馏阶段再用这些样本对基础策略做监督微调。此外，过程监督奖励模型还能对候选答案重排序，或在逐步推理中选择更好的下一步。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000216"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "基于过程监督的 RLHF"
+              ],
+              "lineStart": 3518,
+              "lineEnd": 3527,
+              "assetRefs": [],
+              "excerptSha256": "d2bb19903719166100fe3b86ec6d70673d67a0fdd78f00b85da49c2840791b42"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-outcome-vs-process",
+        "kind": "comparison",
+        "title": "结果监督与过程监督对比",
+        "moduleId": "case-studies-and-variants",
+        "depth": "support",
+        "markdown": "两种监督的差别在于「评什么」：结果监督只看最终答案，信号稀疏、难以定位错误发生在哪一步；过程监督对中间步骤打分，信号更密集，能指出推理链中出错的位置。代价是过程标注成本高、需要为每一步定义对错，且「中立」步骤的判定带主观性。因此在答案可自动校验（如数学最终结果）时结果监督更省事，而在需要可靠中间推理的任务中过程监督更有价值；把过程监督奖励模型用于重排序或逐步选择，正是把它的细粒度优势用在推理场景。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-process-supervision"
+          ]
+        }
+      },
+      {
+        "id": "textbook-rlaif",
+        "kind": "explanation",
+        "title": "基于 AI 反馈的强化学习（RLAIF）",
+        "moduleId": "case-studies-and-variants",
+        "depth": "support",
+        "markdown": "收集人类反馈耗时耗力，于是可用 AI 生成反馈替代人类反馈，即 **RLAIF**。\n\n- **已对齐大模型的反馈**：Anthropic 的 Constitutional AI 分两步——先让经 RLHF 的模型生成初步回复，再用提示引导模型评价（是否包含有害或歧视性内容等）并修正；用这些「问题—合规回复」做监督微调；随后用独立偏好模型对输出评估、挑选更合规者并训练奖励模型，最后用该奖励模型做强化学习。RLAIF 效果可接近甚至在部分任务上超过 RLHF。\n- **待对齐模型的自我反馈**：Meta AI 与 NYU 提出用策略模型对自己的输出打分，据分数选出正例与负例构造训练数据，再用 DPO 训练策略模型；用 70B LLaMA-2 初始化后，对齐模型在 AlpacaEval 2.0 上超过了 Claude-2、Gemini Pro 与 GPT-4 0613 的表现。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000217"
+              ],
+              "headingPath": [
+                "调用数据集加载、分词、批次化",
+                "基于AI 反馈的强化学习"
+              ],
+              "lineStart": 3528,
+              "lineEnd": 3535,
+              "assetRefs": [],
+              "excerptSha256": "ed057202be88d882779fc6fb0318d6ef76ae598aa1c58ea7f4c539b76bf1067b"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-summary-and-next",
+        "kind": "summary",
+        "title": "小结与下一步",
+        "moduleId": "case-studies-and-variants",
+        "depth": "core",
+        "markdown": "本点把人类对齐串成一条主线：先用 3H 等标准刻画「什么是好行为」，再用 RLHF 把主观偏好转成可优化信号——收集偏好、训练奖励模型、用 PPO 在 KL 约束下优化策略；InstructGPT、LLaMA-2 展示了工程落地，过程监督与 RLAIF 则分别从「更细的监督信号」和「更低的反馈成本」推进这条路线。下一知识点将以 DeepSeek R1 为例，观察新近模型在微调与优化上的具体实践。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-instructgpt",
+            "textbook-llama2",
+            "textbook-process-supervision",
+            "textbook-rlaif"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "rlhf-pipeline-check",
+        "type": "formative-check",
+        "anchorBlockId": "model-exercise-check",
+        "title": "RLHF 流程与机制自测",
+        "moduleId": "reinforcement-learning-ppo",
+        "depth": "core",
+        "outcomeRefs": [
+          "explain-alignment-standards",
+          "analyze-reward-training",
+          "explain-ppo"
+        ],
+        "learningPurpose": "检查学习者能否把 3H 标准、奖励模型损失与 PPO 稳定机制迁移到新问题。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "textbook-alignment-standards",
+            "textbook-reward-training-methods",
+            "textbook-ppo"
+          ]
+        },
+        "config": {
+          "attempts": 2,
+          "questions": 3
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "说明一个请求涉及的 3H 标准与冲突取舍，并解释对比式奖励损失与 PPO 裁剪或 KL 惩罚的作用。"
+        }
+      }
+    ]
+  },
+  "subtitle": "第三章 大模型微调",
+  "clusterId": "model-fine-tuning",
+  "clusterIds": [
+    "model-fine-tuning"
+  ],
+  "role": "branch",
+  "related": [],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000194"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "人类对齐"
+      ],
+      "lineStart": 3117,
+      "lineEnd": 3120,
+      "assetRefs": [],
+      "excerptSha256": "55c325eaeb688b51564de935ddd86ff56694fab449d84fb6022ee34e02936422"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000195"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "人类对齐的背景与标准"
+      ],
+      "lineStart": 3121,
+      "lineEnd": 3124,
+      "assetRefs": [],
+      "excerptSha256": "ac3cd0741e0d0d42c45323003f5f3d8830c8c62e0bd25e870e019735db57b63a"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000196"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "背景"
+      ],
+      "lineStart": 3125,
+      "lineEnd": 3133,
+      "assetRefs": [
+        "parts/part-0002/images/59eda951d88a8a2c7d71fd9c5746e669ca70cc64a09bc7e86035aa73c3a502ea.jpg"
+      ],
+      "excerptSha256": "5a2df2afce81b2abe5bd7c837ae283f537f9f1abdde3c791fc3ba87b745a804b"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000197"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "对齐标准"
+      ],
+      "lineStart": 3134,
+      "lineEnd": 3150,
+      "assetRefs": [
+        "parts/part-0002/images/0d34c29d514877d03d4da9e1fd8ddf8ee594572235a31f6634107909a082857b.jpg"
+      ],
+      "excerptSha256": "97b8ab680b367d3ec7535376881c5f36d9cbd48904835b6e9f5e908fda1e96fd"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000198"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "基于人类反馈的强化学习"
+      ],
+      "lineStart": 3151,
+      "lineEnd": 3154,
+      "assetRefs": [],
+      "excerptSha256": "90485c324c5904fb912ab3f71fe75280b18e9d44d76cae631f992679c0823e85"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000199"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "RLHF 概述"
+      ],
+      "lineStart": 3155,
+      "lineEnd": 3160,
+      "assetRefs": [],
+      "excerptSha256": "c7b3f9c5e6b19e33b6e5dcf23cac8f3764ab6cab970085730cf0c60aa5bb631c"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000200"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "RLHF 算法系统"
+      ],
+      "lineStart": 3161,
+      "lineEnd": 3164,
+      "assetRefs": [],
+      "excerptSha256": "ab2b9e1024fa30133f15f13f94e675d32ca868f45af66ab2cd2f3217111688f3"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000201"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "RLHF 的关键步骤"
+      ],
+      "lineStart": 3165,
+      "lineEnd": 3174,
+      "assetRefs": [],
+      "excerptSha256": "19951bb0ba6aa4289efc3ed46a4111f4b22346af20d8c443934e150f4bd0ee10"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000202"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "人类反馈数据的收集"
+      ],
+      "lineStart": 3175,
+      "lineEnd": 3178,
+      "assetRefs": [],
+      "excerptSha256": "1be0031269d03eac83eefcff2424b06067642480dcfafb197e6826adecbb0942"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000203"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "标注人员选择"
+      ],
+      "lineStart": 3179,
+      "lineEnd": 3182,
+      "assetRefs": [],
+      "excerptSha256": "7c5e9cba3aad6e802f6c4ffdcff854777d7919020feb8fff3c51302b1618483a"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000204"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "人类反馈形式"
+      ],
+      "lineStart": 3183,
+      "lineEnd": 3190,
+      "assetRefs": [],
+      "excerptSha256": "2ff24de44efa381876f35352c4ff2d56e5152082b3774a9f54760dadf6d47396"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000205"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "奖励模型的训练"
+      ],
+      "lineStart": 3191,
+      "lineEnd": 3194,
+      "assetRefs": [],
+      "excerptSha256": "fecf92c0f166126582b1f89247c3ed6e99aec5296ab0da8b4a7ba39953212689"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000206"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "训练方法"
+      ],
+      "lineStart": 3195,
+      "lineEnd": 3222,
+      "assetRefs": [],
+      "excerptSha256": "b55f223df2d09f9930ca6396e37fc33a69206f7ed5f626f297d9e3e8e39086c2"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000207"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "训练策略"
+      ],
+      "lineStart": 3223,
+      "lineEnd": 3244,
+      "assetRefs": [],
+      "excerptSha256": "e14725ae32f24cf6df77a48a0201c71835c3e37e6437dc4d55e445b7f73360d3"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000208"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "代码实践"
+      ],
+      "lineStart": 3245,
+      "lineEnd": 3339,
+      "assetRefs": [],
+      "excerptSha256": "1cd30f4f28b126debe187c437d4788ea051cfd9f8b1b4cd7c02307ca4601d881"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000209"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "强化学习训练"
+      ],
+      "lineStart": 3340,
+      "lineEnd": 3385,
+      "assetRefs": [],
+      "excerptSha256": "53890d14179e65a8ca0bce46a4580cde6feb30ff5ea4aceb4e56d1d119b233db"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000210"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "PPO 介绍"
+      ],
+      "lineStart": 3386,
+      "lineEnd": 3475,
+      "assetRefs": [],
+      "excerptSha256": "c58e32e45f33714aa2bd878a38ec7ca31409a4b264c3d5c7faf25dd0c1353fe4"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000211"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "训练策略"
+      ],
+      "lineStart": 3476,
+      "lineEnd": 3485,
+      "assetRefs": [],
+      "excerptSha256": "a8a8e2cc7cb4f74d068b134129e948ee8350c1d7a2981e940651d0b2e46d4777"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000212"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "代表性 RLHF 工作介绍"
+      ],
+      "lineStart": 3486,
+      "lineEnd": 3489,
+      "assetRefs": [],
+      "excerptSha256": "f06ce83a5f412a3c625b3e7649ef3a5e1322d549aaca6d459794204440b53393"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000213"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "InstructGPT 模型"
+      ],
+      "lineStart": 3490,
+      "lineEnd": 3497,
+      "assetRefs": [],
+      "excerptSha256": "be14f2708d755a790efa0836a59b0b060a805a831110c97891ddb8b3c025c303"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000214"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "LLaMA-2 模型"
+      ],
+      "lineStart": 3498,
+      "lineEnd": 3515,
+      "assetRefs": [],
+      "excerptSha256": "b2751eb06153b63effa17d263cb2d0367761263a5c6b984c4253a8c0738494aa"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000215"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "进阶 RLHF 工作介绍"
+      ],
+      "lineStart": 3516,
+      "lineEnd": 3517,
+      "assetRefs": [],
+      "excerptSha256": "8ef5228ecc725f10e4d9cd3074ca5706f034cfca673ac01323e0645c9e11b3e6"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000216"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "基于过程监督的 RLHF"
+      ],
+      "lineStart": 3518,
+      "lineEnd": 3527,
+      "assetRefs": [],
+      "excerptSha256": "d2bb19903719166100fe3b86ec6d70673d67a0fdd78f00b85da49c2840791b42"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000217"
+      ],
+      "headingPath": [
+        "调用数据集加载、分词、批次化",
+        "基于AI 反馈的强化学习"
+      ],
+      "lineStart": 3528,
+      "lineEnd": 3535,
+      "assetRefs": [],
+      "excerptSha256": "ed057202be88d882779fc6fb0318d6ef76ae598aa1c58ea7f4c539b76bf1067b"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    3047,
+    2471
+  ],
+  "scale": 0.96
+}

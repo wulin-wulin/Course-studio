@@ -1,0 +1,110 @@
+{
+  "id": "lab-r1-distill-deployment",
+  "title": "实训：DeepSeek-R1-Distill-Qwen-7B 本地部署",
+  "shortSummary": "实训：部署DeepSeek-R1-Distill-Qwen-7B蒸馏版模型，说明其与完整DeepSeek R1的区别。",
+  "coreIdea": "本实训要求在本机真正加载并调用 DeepSeek-R1-Distill-Qwen-7B，而不只是知道它的概念。按官方模型卡，它的底座是 Qwen2.5-Math-7B，由完整 DeepSeek-R1（671B 总参数的混合专家模型）生成的推理数据蒸馏而来，两者不是同一个模型。可复现的路线有两条：Mac/CPU 资源用官方 Ollama 拉取并运行打包好的量化版 deepseek-r1:7b；Linux + NVIDIA GPU 用 vLLM 直接服务 Hugging Face 上的原始权重。实训交付不是“模型能说话”，而是记录模型标签与量化、提出问题、token 预算、输出长度、时延、内存峰值以及是否被截断。",
+  "principles": [
+    "模型身份：官方模型卡 https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-7B 标明底座为 Qwen2.5-Math-7B；完整 DeepSeek-R1 是另一个 671B 总参数的混合专家模型。蒸馏阶段只用 R1 生成的推理数据对底座做监督微调，不重跑 R1 的强化学习。",
+    "Ollama 标签不是另一个模型：Ollama 官方库（https://ollama.com/library/deepseek-r1）中的 deepseek-r1:7b 是 Ollama 打包并默认量化的蒸馏版，标签会随上游更新；交付时要用 ollama list 记录 digest、用 ollama show 记录参数与量化，而不能只写模型名。",
+    "两条资源路径：Mac 或纯 CPU 环境用 Ollama，首次 pull 需要下载数 GB 权重并占用磁盘与内存；Linux + NVIDIA GPU 用 vLLM 服务原始权重，需要匹配 CUDA 驱动与 vLLM 版本，安装与编译依赖更重。",
+    "显存预算：权重内存约 $N \\times b/8$ 字节，7B 在 bf16 下约 14 GB，int8 约 7 GB，4bit 约 4 GB，还要加上随上下文和并发增长的 KV cache 与运行时开销。24 GB 显卡跑 bf16 单请求较宽松，16 GB 显卡应改用 AWQ/GPTQ 等量化权重，或限制上下文长度与显存占用比例。",
+    "框架机制不同：vLLM 用 PagedAttention 把 KV cache 分页管理以减少碎片并提高显存利用率；SGLang 用 RadixAttention 以基数树组织前缀 KV，自动复用跨请求的公共前缀。两者都可以做连续批处理，性能数字随版本、硬件与负载变化，不能把 SGLang 的机制统称为 PagedAttention，也不能把厂商示例吞吐当作本机结果。",
+    "输出预算与判定：蒸馏版会先输出较长的思维链再给结论，num_predict、max_tokens 或 max_new_tokens 设得过小会在推理中途截断；Ollama 的 done_reason 或 OpenAI 兼容接口的 finish_reason 为 length 时即为截断，必须如实记录而不是把半截输出当作答案。"
+  ],
+  "formula": "$$M_{\\text{weights}} \\approx N_{\\text{params}} \\times \\frac{b}{8}\\ \\text{字节}$$",
+  "keyTerms": [
+    "DeepSeek-R1-Distill-Qwen-7B",
+    "本地部署",
+    "模型调研",
+    "7B蒸馏版"
+  ],
+  "comparisons": [
+    "三个容易混淆的对象：完整 DeepSeek-R1 是 671B 总参数的混合专家推理模型；DeepSeek-R1-Distill-Qwen-7B 是以 Qwen2.5-Math-7B 为底座蒸馏出的 7B 稠密模型；当前 DeepSeek 在线 API 的 /models 实测只返回 deepseek-flash 与 deepseek-v4-pro，它们是另外的模型，不能被称为“完整 R1 API”。",
+    "vLLM 用 PagedAttention 做分页 KV 管理，适合自建 GPU 在线服务；SGLang 用 RadixAttention 做前缀缓存复用，对共享长前缀的负载更有利；Ollama/llama.cpp 面向本地低资源与量化运行，三者都能连续或批量处理请求，但优化点和调参方式不同。",
+    "bf16 精度损失最小但显存占用最高，int8 与 4bit 量化显著降低显存占用，代价是数值精度下降；在长思维链任务上，量化误差可能改变中间推理步骤，因此同一问题在不同量化档位下应分别记录结果，而不能假定完全等价。",
+    "自建本地部署的优点是离线、数据不出内网、版本可固定；缺点是显存与运维成本自担、量化和框架版本需要自己验证，模型能力上限也仍然受 7B 规模约束。"
+  ],
+  "applications": [
+    "Mac/CPU 路线：从 https://ollama.com 安装官方 Ollama 后执行 `ollama pull deepseek-r1:7b` 与 `ollama run deepseek-r1:7b`，再用最小 Python 请求调用本机 `http://127.0.0.1:11434/api/chat`（model 为 deepseek-r1:7b、stream=false），并记录实际 tag、digest 与量化；首次下载数 GB 权重，需预留磁盘与内存。",
+    "Linux + NVIDIA 路线：安装与驱动匹配的 vLLM 后执行 `vllm serve deepseek-ai/DeepSeek-R1-Distill-Qwen-7B --host 127.0.0.1 --port 8001 --dtype auto --served-model-name r1-distill-7b`，通过 OpenAI 兼容接口调用；bf16 权重约 14 GB，另需 KV cache，16 GB 显卡要改用量化权重或限制上下文与显存比例。",
+    "实训交付：选一个参考答案明确的推理题，用统一记录表登记模型标签与 digest、量化、问题、token 预算、输出全文与 token 数、总时延与 token/s、显存或内存峰值、finish_reason 是否 length；只记录本机实测，不编造正确率，也不在未运行的情况下宣称已完成部署。"
+  ],
+  "aliases": [
+    "DeepSeek-R1-Distill-Qwen-7B",
+    "R1-Distill-Qwen-7B",
+    "R1 7B 蒸馏版"
+  ],
+  "intuition": "完整 DeepSeek-R1 像一位能独立钻研难题的大厨，7B 蒸馏版则是拿着大厨菜谱的学徒：菜谱是 R1 生成的推理过程，学徒学得像、出菜快、设备要求低，但遇到超出自身水平的难题仍会做错；而当前在线 API 的 deepseek-flash 是另一位厨师，不能拿它的菜单冒充这位学徒或那位大厨。",
+  "misconceptions": [
+    "把 DeepSeek-R1-Distill-Qwen-7B 当成完整 DeepSeek-R1 的 7B 参数版本；官方模型卡写明它的底座是 Qwen2.5-Math-7B，完整 R1 是另一个 671B 总参数的混合专家模型。",
+    "把 Ollama 的 deepseek-r1:7b 或当前 DeepSeek 在线 API 当成完整 R1；前者是 Ollama 打包量化的蒸馏版，后者的 /models 实测返回 deepseek-flash 与 deepseek-v4-pro，都需要在结果中按真实模型名标注。",
+    "认为 7B 模型在任何消费级显卡上都能直接用 bf16 运行；7B 的 bf16 权重已约 14 GB，加上 KV cache 和运行时开销常超过 16 GB 显卡的可用显存。",
+    "只看参数量就推断蒸馏版在难题上接近完整 R1；蒸馏迁移的是输出轨迹与推理风格，不是同等规模的参数容量和强化学习能力。"
+  ],
+  "history": "DeepSeek 于 2025 年 1 月发布 DeepSeek-R1 并开放多个规模的蒸馏模型，其中 7B 版本以 Qwen2.5-Math-7B 为底座，官方模型卡为 https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-7B，Ollama 官方库中的 deepseek-r1:7b 则是其打包量化版本。教材成稿早于该版本，本知识点属于教学大纲要求的模型补充内容；课程生成阶段只核对了公开模型卡与官方库，没有实际下载或运行模型，文中命令与显存数字需学习者在本机执行和实测确认。",
+  "yearIntroduced": 2025,
+  "prosCons": {
+    "pros": [
+      "7B 稠密模型可在单张消费级或入门专业显卡，或 Mac/CPU 上借助 Ollama 量化版运行，硬件门槛和成本远低于完整 R1。",
+      "继承了 R1 先推理后作答的输出风格，在数学与代码类任务上通常强于同规模通用模型。",
+      "支持离线与私有化部署，便于数据不出内网的实验和教学场景，也便于固定版本做可复现实验。"
+    ],
+    "cons": [
+      "绝对推理能力弱于完整 DeepSeek-R1，复杂多步推理容易出错或中断。",
+      "长思维链导致输出 token 多、延迟高，服务成本并不只由参数量决定，截断还会直接破坏答案。",
+      "量化、推理框架与底座许可都会影响可用性与结果，商用前必须逐项核对并实测。"
+    ]
+  },
+  "qa": [
+    {
+      "q": "Mac 上没有 NVIDIA GPU，怎样用官方 Ollama 把 7B 蒸馏版跑起来并确认服务可用？",
+      "a": "1. 从 https://ollama.com 安装官方 Ollama（macOS 可用安装包，或执行 `brew install ollama`），装好后确认版本：\n```bash\nollama --version\n```\n2. 拉取并交互运行 Ollama 打包的量化版，首次会下载数 GB 权重：\n```bash\nollama pull deepseek-r1:7b\nollama run deepseek-r1:7b\n```\n3. 退出交互后用 `ollama list` 记录 digest，用 `ollama show deepseek-r1:7b` 查看参数量、量化类型和模板。Ollama 标签内容会随上游更新，交付必须记录实际 tag、digest 与量化，而不是只写模型名。\n注意：deepseek-r1:7b 是 Ollama 打包并量化的蒸馏模型，不是完整 DeepSeek-R1；本次课程生成没有实际下载或运行它，以上命令按官方文档核对，是否成功需你本机实测。"
+    },
+    {
+      "q": "怎样用最小 Python 代码调用本机 Ollama 的 7B 蒸馏版，并拿到输出与 token 统计？",
+      "a": "Ollama 默认监听 127.0.0.1:11434，使用 /api/chat 并关闭流式即可：\n```python\nimport json, time, urllib.request\n\npayload = {\n    'model': 'deepseek-r1:7b',\n    'messages': [{'role': 'user', 'content': '用一句话解释什么是梯度下降。'}],\n    'stream': False,\n    'options': {'num_predict': 2048, 'temperature': 0.6},\n}\nreq = urllib.request.Request(\n    'http://127.0.0.1:11434/api/chat',\n    data=json.dumps(payload).encode('utf-8'),\n    headers={'Content-Type': 'application/json'},\n)\nstart = time.time()\nwith urllib.request.urlopen(req, timeout=900) as resp:\n    data = json.loads(resp.read().decode('utf-8'))\nelapsed = round(time.time() - start, 2)\nprint('model:', data.get('model'))\nprint('eval_count:', data.get('eval_count'), 'done_reason:', data.get('done_reason'))\nprint('elapsed_s:', elapsed)\nprint(data['message']['content'])\n```\n这里访问的是本机 Ollama 服务，不是 DeepSeek 在线 API；`done_reason` 为 `length` 或输出在推理中途结束就说明 token 预算不足。"
+    },
+    {
+      "q": "在 Linux + NVIDIA GPU 上用 vLLM 部署原始权重，命令、依赖和显存要求是什么？",
+      "a": "前提是 Linux + NVIDIA GPU、可用的 CUDA 驱动，以及与驱动匹配的 vLLM 版本（安装后记录 `pip show vllm` 的版本号）。启动命令：\n```bash\nvllm serve deepseek-ai/DeepSeek-R1-Distill-Qwen-7B --host 127.0.0.1 --port 8001 --dtype auto --served-model-name r1-distill-7b\n```\n服务默认提供 OpenAI 兼容接口，可用下面的最小 Python 调用检查 finish_reason 与用量：\n```python\nimport json, urllib.request\n\npayload = {\n    'model': 'r1-distill-7b',\n    'messages': [{'role': 'user', 'content': '用一句话解释什么是梯度下降。'}],\n    'max_tokens': 2048,\n    'stream': False,\n}\nreq = urllib.request.Request(\n    'http://127.0.0.1:8001/v1/chat/completions',\n    data=json.dumps(payload).encode('utf-8'),\n    headers={'Content-Type': 'application/json'},\n)\nwith urllib.request.urlopen(req, timeout=1800) as resp:\n    data = json.loads(resp.read().decode('utf-8'))\nprint(data['choices'][0]['finish_reason'])\nprint(data.get('usage'))\nprint(data['choices'][0]['message']['content'])\n```\n显存方面：bf16 权重约 14 GB，再叠加随上下文与并发增长的 KV cache，24 GB 显卡跑单请求和中等上下文较宽松；16 GB 显卡应改用 AWQ/GPTQ 等量化权重，或通过 `--max-model-len` 与 `--gpu-memory-utilization` 限制占用。启动失败时先看显存与版本日志，不要用截断上下文硬凑。"
+    },
+    {
+      "q": "这个实训真正要交付哪些记录？怎样判断输出是否被截断、时延和内存怎么量？",
+      "a": "至少交付一张逐次运行记录表，字段包括：模型名与 tag（如 deepseek-r1:7b）、digest 或权重版本、量化格式、测试问题全文、请求参数（num_predict/max_tokens、temperature、top_p）、输出全文、输出 token 数（Ollama 的 eval_count 或 OpenAI 兼容接口的 usage.completion_tokens）、总时延与 token/s、内存或显存峰值、是否截断。\n建议用一道有确定参考答案的推理题，例如“笼子里鸡和兔共 35 个头、94 只脚，各有多少只”，由教师核对参考答案，只如实记录本题对错，不要写死“正确率”。\n截断判定：done_reason 或 finish_reason 为 length，或输出停在思维链中途，都算截断；应提高 token 预算重跑并记录两次结果。\n时延可用 Python 的 time.time() 包住请求；显存峰值在 Linux 用 `nvidia-smi --query-gpu=memory.used --format=csv -l 1` 观察，Mac 用 `ollama ps` 与活动监视器查看进程内存。"
+    },
+    {
+      "q": "为什么不能把当前 DeepSeek 在线 API 叫作“完整 R1 API”？要对比教师 R1 该怎么做？",
+      "a": "当前 DeepSeek 在线 API 的 GET /models 实测返回 deepseek-flash 与 deepseek-v4-pro，它们是另外的模型，不是 DeepSeek-R1。把在线 API 的结果标注成“完整 R1”会混淆模型身份，也会让对比结论失效。\n如果要做“蒸馏版 vs 教师 R1”的比较，应使用 DeepSeek-R1 技术报告中的公开评测结果，或自行部署一个固定版本、固定量化和推理参数的 R1，并在表格中写明模型全名与配置；如果一定要与 deepseek-flash 比较，必须明确标注它是不同模型，不能把差异归因于“蒸馏 vs R1”。"
+    },
+    {
+      "q": "vLLM 与 SGLang 的缓存和批处理机制到底有什么区别？",
+      "a": "vLLM 的核心是 PagedAttention：把 KV cache 切成固定大小的块分页存放，按需分配和回收，减少显存碎片并支持块级共享。SGLang 的核心是 RadixAttention：用基数树管理请求的 KV 前缀，让后续请求自动复用相同前缀的计算。两者都可以做连续批处理（continuous batching），但缓存组织和复用策略不同，所以不能把 SGLang 的机制也叫 PagedAttention。实际吞吐受模型、上下文长度、并发模式和版本影响，必须以本机实测为准，不能直接引用厂商示例数字。"
+    },
+    {
+      "q": "DeepSeek-R1-Distill-Qwen-7B 自己还做强化学习训练吗？",
+      "a": "不。蒸馏阶段主要是用完整 R1 生成的推理数据对 Qwen2.5-Math-7B 底座做监督微调，学生模型学习的是教师模型的输出轨迹；大规模强化学习发生在教师模型 DeepSeek-R1 的训练中，蒸馏模型并不复现这一过程，因此不能把它的表现等同于完整 R1 的 RL 训练结果。"
+    }
+  ],
+  "animationType": "none",
+  "difficulty": "中等",
+  "importance": 0.8,
+  "prerequisites": [
+    "llm-local-deployment"
+  ],
+  "origin": "llm-extension",
+  "sourceSpans": [],
+  "modelEnriched": true,
+  "subtitle": "第二章 大模型",
+  "clusterId": "foundation-models",
+  "clusterIds": [
+    "foundation-models"
+  ],
+  "role": "leaf",
+  "related": [],
+  "kind": "concept",
+  "pos": [
+    2044,
+    2716
+  ],
+  "scale": 0.65
+}

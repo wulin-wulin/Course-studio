@@ -1,0 +1,608 @@
+{
+  "id": "lab-stock-lstm-forecasting",
+  "title": "实验：LSTM 股票价格预测与可视化",
+  "shortSummary": "使用 LSTM 对股票时间序列进行建模预测，并完成数据清洗、结果可视化与分析。",
+  "keyTerms": [
+    "实验",
+    "LSTM",
+    "时间序列",
+    "股票预测"
+  ],
+  "animationType": "lstmGating",
+  "animationSuggestion": "按时间步展示滑动窗口输入、三个门的开关程度与细胞状态的累积变化，并在侧边同步显示训练/验证损失曲线与测试段预测曲线随轮次的更新。",
+  "difficulty": "进阶",
+  "importance": 0.85,
+  "prerequisites": [
+    "rnn-variants"
+  ],
+  "origin": "llm-extension",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "case-analysis-with-procedure",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "以教材关于递归结构与 Elman 网络的论述为锚点，补充 LSTM 门控、股票时序实验流程与结果分析，并明确区分教材事实和模型补充。",
+      "estimatedMinutes": 55,
+      "outcomes": [
+        {
+          "id": "explain-recurrent-anchor",
+          "text": "说明递归网络与 Elman 网络的反馈结构，并解释 LSTM 为什么适合时间序列预测。"
+        },
+        {
+          "id": "design-lstm-pipeline",
+          "text": "设计包含数据清洗、防泄漏归一化、滑动窗口构造与按时间切分的 LSTM 股票预测流程。"
+        },
+        {
+          "id": "evaluate-visualize",
+          "text": "选择合适指标评估预测效果，并用曲线与误差图解释结果及局限。"
+        },
+        {
+          "id": "avoid-leakage",
+          "text": "识别数据泄漏、过拟合与随机游走等实验风险，并给出检查与规避方案。"
+        }
+      ],
+      "misconceptions": [
+        "把测试集上较小的误差当作可以据此稳定盈利的证据，忽略交易成本与分布漂移。",
+        "在划分训练/测试集之前用全量数据做归一化或统计特征，造成未来信息泄漏。",
+        "对时间序列使用随机打乱的 K 折划分，使模型在训练时见过未来时刻的样本。"
+      ],
+      "modules": [
+        {
+          "id": "anchor-context",
+          "title": "教材中的其他常见网络与递归结构",
+          "role": "concept-context",
+          "description": "梳理教材 5.5 节对常见网络的简介，重点定位递归结构与 Elman 网络的反馈机制。",
+          "outcomeRefs": [
+            "explain-recurrent-anchor"
+          ],
+          "order": 0
+        },
+        {
+          "id": "lstm-lab-pipeline",
+          "title": "LSTM 门控建模与实验流程",
+          "role": "procedure",
+          "description": "从门控机制到数据清洗、序列构造、时间切分与训练循环，给出可执行的实验流程。",
+          "outcomeRefs": [
+            "design-lstm-pipeline",
+            "explain-recurrent-anchor"
+          ],
+          "order": 1
+        },
+        {
+          "id": "evaluation-visualization",
+          "title": "预测评估与可视化",
+          "role": "analysis",
+          "description": "反归一化后的指标计算、基线对比与结果可视化。",
+          "outcomeRefs": [
+            "evaluate-visualize"
+          ],
+          "order": 2
+        },
+        {
+          "id": "risk-review",
+          "title": "常见误区与实验检查",
+          "role": "diagnosis",
+          "description": "按症状、成因与修复组织数据泄漏、过拟合与指标误读等风险。",
+          "outcomeRefs": [
+            "avoid-leakage",
+            "evaluate-visualize"
+          ],
+          "order": 3
+        },
+        {
+          "id": "wrap-up",
+          "title": "小结与迁移",
+          "role": "summary",
+          "description": "用检查清单固化实验步骤，并说明向其他时序任务的迁移方式。",
+          "outcomeRefs": [
+            "design-lstm-pipeline",
+            "evaluate-visualize",
+            "avoid-leakage"
+          ],
+          "order": 4
+        },
+        {
+          "id": "extension-reading",
+          "title": "延伸阅读：能量模型视角",
+          "role": "extension",
+          "description": "保留教材对 Boltzmann 机与受限 Boltzmann 机的简介，作为递归结构与能量模型的对照。",
+          "outcomeRefs": [
+            "explain-recurrent-anchor"
+          ],
+          "order": 5
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-recurrent-anchor",
+          "design-lstm-pipeline",
+          "evaluate-visualize",
+          "avoid-leakage"
+        ],
+        "method": "运行示例脚本完成一次单步价格预测，提交流程说明、指标对比与可视化结论，并指出至少两项风险控制措施。",
+        "successCriteria": [
+          "能说明滑动窗口、按时间切分与训练集归一化的作用",
+          "能运行示例脚本并保存预测对比图，且能说明合成数据与真实数据的边界",
+          "能用 MAE/RMSE 与朴素基线对比并解释差异",
+          "能指出数据泄漏或过拟合的具体位置并给出修复方式"
+        ],
+        "summaryBlockId": "model-summary",
+        "nextPointId": "rl-mdp"
+      }
+    },
+    "blocks": [
+      {
+        "id": "anchor-common-networks",
+        "moduleId": "anchor-context",
+        "depth": "support",
+        "kind": "note",
+        "title": "教材导读：其他常见神经网络",
+        "markdown": "教材指出神经网络模型与算法繁多，无法逐一详尽描述，因此只对特别常见的几种网络稍作简介。这一节依次介绍 RBF 网络、ART 网络、SOM 网络、级联相关网络、Elman 网络与 Boltzmann 机，它们分别体现了不同的结构假设与学习机制。本次实验关注的时序建模能力，与其中的递归结构直接相关。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000070"
+              ],
+              "headingPath": [
+                "其他常见神经网络"
+              ],
+              "lineStart": 2416,
+              "lineEnd": 2419,
+              "assetRefs": [],
+              "excerptSha256": "7140bd4e3de4be7d2e6939dff99351abca99a6aaa149d8aa4878e9474e1bff77"
+            }
+          ]
+        }
+      },
+      {
+        "id": "anchor-rbf-network",
+        "moduleId": "anchor-context",
+        "depth": "support",
+        "kind": "definition",
+        "title": "教材要点：RBF 网络",
+        "markdown": "RBF 网络是单隐层前馈神经网络，用径向基函数作为隐层激活函数，输出层是隐层输出的线性组合。设输入为 $d$ 维向量 $\\boldsymbol{x}$，则网络输出可写为 $\\varphi(\\boldsymbol{x}) = \\sum_{i=1}^{q} w_i \\rho(\\boldsymbol{x}, \\boldsymbol{c}_i)$，其中 $q$ 为隐层神经元个数，$\\boldsymbol{c}_i$ 与 $w_i$ 分别是第 $i$ 个隐层神经元的中心与权重。常用的高斯径向基函数为 $\\rho(\\boldsymbol{x}, \\boldsymbol{c}_i) = e^{-\\beta_i \\lVert \\boldsymbol{x} - \\boldsymbol{c}_i \\rVert^2}$。教材给出的训练方式是两步过程：先由随机采样或聚类等方式确定中心，再用 BP 等算法确定 $w_i$ 与 $\\beta_i$。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000071"
+              ],
+              "headingPath": [
+                "RBF网络"
+              ],
+              "lineStart": 2420,
+              "lineEnd": 2439,
+              "assetRefs": [],
+              "excerptSha256": "d49477b3b9907acf42f651203dddcf5e9cd6ccf45fdbe6a9e4249235ac2847ff"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-static-contrast",
+        "moduleId": "anchor-context",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "模型补充：静态映射与序列建模的差别",
+        "markdown": "RBF 网络把单个输入向量映射为输出，同一次前向计算里没有跨时刻的状态记忆，因此它适合静态回归或分类，而不是直接承担序列预测。股票价格是一串按时间排列的观测，今天的价格与昨天的状态相关，模型必须能把历史信息带到当前时刻，这正是后续递归结构与 LSTM 要解决的问题。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "anchor-rbf-network"
+          ]
+        }
+      },
+      {
+        "id": "anchor-competitive-networks",
+        "moduleId": "anchor-context",
+        "depth": "support",
+        "kind": "comparison",
+        "title": "教材要点：ART 网络与 SOM 网络",
+        "markdown": "ART 网络是竞争型学习的重要代表，遵循“胜者通吃”原则：识别层神经元相互竞争，只有获胜者被激活并抑制其余神经元。它由比较层、识别层、识别阈值和重置模块构成，识别层神经元数目可在训练中动态增长；若输入与获胜代表向量的相似度大于识别阈值就归入该模式类并更新连接权，否则重置模块新增一个代表向量为当前输入的新神经元。因此识别阈值越高模式类越精细，越低则越粗略，ART 由此缓解可塑性—稳定性窘境，可进行增量学习或在线学习。SOM 网络同样是竞争学习型无监督网络，它把高维输入映射到低维（通常二维）输出层并保持拓扑结构；训练时距离最近的神经元成为最佳匹配单元，其自身与邻近神经元的权向量被调整以缩小与当前样本的距离，反复迭代直至收敛。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000072"
+              ],
+              "headingPath": [
+                "ART网络"
+              ],
+              "lineStart": 2440,
+              "lineEnd": 2461,
+              "assetRefs": [],
+              "excerptSha256": "26b15e6bb53a88ab4a07f65ebcb900313356501ad4bd4520b907fdca6fbf0789"
+            },
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000073"
+              ],
+              "headingPath": [
+                "SOM网络"
+              ],
+              "lineStart": 2462,
+              "lineEnd": 2474,
+              "assetRefs": [
+                "parts/part-0002/images/d99fe2132cb51dd8a1ac3431dbd761ff61f4e99a6369c87677e6f91fe17a5e6c.jpg"
+              ],
+              "excerptSha256": "dbacb318c3aa2ffbaf7c2bede52c662267643b375d5e4231c02acd0016966773"
+            }
+          ]
+        }
+      },
+      {
+        "id": "anchor-cascade-correlation",
+        "moduleId": "anchor-context",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "教材要点：级联相关网络",
+        "markdown": "结构自适应网络把网络结构本身也当作学习目标，希望在训练中找到最符合数据特点的结构。级联相关网络是其中的重要代表，由“级联”和“相关”两部分构成：训练从只有输入层和输出层的最小拓扑开始，随着训练进行逐步加入新的隐层神经元，新神经元的输入端连接权冻结固定；新增参数的训练方式是最大化新神经元输出与网络误差之间的相关性。教材同时指出它无需预先设置层数与隐层神经元数、训练较快，但数据较少时容易过拟合。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000074"
+              ],
+              "headingPath": [
+                "级联相关网络"
+              ],
+              "lineStart": 2475,
+              "lineEnd": 2498,
+              "assetRefs": [
+                "parts/part-0002/images/eca24b5de734787a99bf62ccf9aee73993eb8f8e5531cc9787643f9cc85ebc28.jpg",
+                "parts/part-0002/images/e7e100cc5567bc1d75e1754c3a2c1ae0a6e9c7d6fe343ea4e1ad6e0183db20e4.jpg",
+                "parts/part-0002/images/ef2ff1c0225335c3b40d090153c26c6fd36defd5266b8766e2d5d87fb1608616.jpg"
+              ],
+              "excerptSha256": "decc6a386d08ee6b4b99d0cc87868f244bd9019f6921679aadb23ed3da60cd77"
+            }
+          ]
+        }
+      },
+      {
+        "id": "anchor-elman-recurrent",
+        "moduleId": "anchor-context",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "教材要点：递归神经网络与 Elman 网络",
+        "markdown": "递归神经网络允许网络中出现环形结构，使部分神经元的输出可以反馈回来作为输入信号。正是这种信息反馈，使得网络在 $t$ 时刻的输出状态不仅与 $t$ 时刻的输入有关，还与 $t-1$ 时刻的网络状态有关，从而能够处理与时间有关的动态变化。Elman 网络是最常用的递归神经网络之一，结构与多层前馈网络相似，但隐层神经元的输出会反馈回来，与下一时刻输入层提供的信号一起作为隐层在下一时刻的输入；隐层通常采用 Sigmoid 激活函数，训练常通过推广的 BP 算法进行。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000075"
+              ],
+              "headingPath": [
+                "Elman网络"
+              ],
+              "lineStart": 2499,
+              "lineEnd": 2507,
+              "assetRefs": [
+                "parts/part-0002/images/e345f892fc4bd77ba0ba3d2da21768bff11da33be1928305938fe0914dc11834.jpg"
+              ],
+              "excerptSha256": "6ddb60d456c34cabc6edab5c8bbb142e5352ad8d0a55f87f4ec84ef4795373a3"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-lstm-gates",
+        "moduleId": "lstm-lab-pipeline",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "模型补充：LSTM 的门控与细胞状态",
+        "markdown": "LSTM 沿用 Elman 网络的递归思路，把隐层状态拆成隐藏状态 $h_t$ 与细胞状态 $C_t$，并用三个门控制信息流动。设当前输入为 $x_t$，上一时刻隐藏状态为 $h_{t-1}$，则：\n\n$$f_t = \\sigma(W_f [h_{t-1}, x_t] + b_f)$$\n\n$$i_t = \\sigma(W_i [h_{t-1}, x_t] + b_i), \\qquad \\tilde{C}_t = \\tanh(W_C [h_{t-1}, x_t] + b_C)$$\n\n$$C_t = f_t \\odot C_{t-1} + i_t \\odot \\tilde{C}_t$$\n\n$$o_t = \\sigma(W_o [h_{t-1}, x_t] + b_o), \\qquad h_t = o_t \\odot \\tanh(C_t)$$\n\n其中遗忘门 $f_t$ 决定旧细胞状态保留多少，输入门 $i_t$ 决定候选信息写入多少，输出门 $o_t$ 决定当前隐藏状态输出多少。细胞状态以近似加法的方式跨时间步传递，使梯度不必逐层连乘，从而比原始递归结构更容易学习较长依赖。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "anchor-elman-recurrent"
+          ]
+        }
+      },
+      {
+        "id": "model-data-preparation",
+        "moduleId": "lstm-lab-pipeline",
+        "depth": "core",
+        "kind": "procedure",
+        "title": "模型补充：数据清洗与序列构造",
+        "markdown": "股票预测实验的第一步是把原始行情整理成可训练的监督样本，推荐按下列顺序操作：\n\n1. **确定预测目标**：明确预测对象是次日收盘价还是次日收益率。价格序列非平稳，收益率更接近平稳序列，通常更容易比较模型优劣。\n2. **清洗与对齐**：使用复权后的价格以消除拆股、分红造成的价格跳变；交易日之间可能缺失，按交易日历对齐，缺失值用前一交易日值填充或直接剔除，并记录处理方式。\n3. **只按训练集估计归一化参数**：设训练集均值为 $\\mu_{\\text{train}}$、标准差为 $\\sigma_{\\text{train}}$，对全部数据统一使用 $x' = \\dfrac{x - \\mu_{\\text{train}}}{\\sigma_{\\text{train}}}$，禁止用全量数据或测试段数据估计统计量。\n4. **构造滑动窗口**：选定窗口长度 $T$，用连续 $T$ 个交易日的特征预测第 $T+1$ 日目标，得到输入张量形状为 `(样本数, T, 特征数)`。\n5. **按时间顺序切分**：前段作训练集、中段作验证集、末段作测试集，不随机打乱；每个样本的**目标时点**必须落在它所属的区间。训练/测试样本的**输入窗口**可以借用该区间之前的历史（包括相邻训练段末尾的 $T$ 天）作为上下文，这不构成泄漏，但输入绝不能包含目标时点之后的数据。\n\n这一步决定了实验是否可信：切分、输入上下文与归一化处理一旦出错，后面的损失曲线再漂亮也不能说明模型有预测能力。要区分“输入上下文跨段”与“目标或统计量使用未来信息”：前者允许，后者才是泄漏。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "anchor-elman-recurrent",
+            "model-lstm-gates"
+          ]
+        }
+      },
+      {
+        "id": "model-training-loop",
+        "moduleId": "lstm-lab-pipeline",
+        "depth": "core",
+        "kind": "worked-example",
+        "title": "模型补充：搭建网络与训练循环",
+        "markdown": "一个可运行的最小配置如下：输入为长度为 $T$ 的窗口，经过 1–2 层 LSTM（隐藏单元例如 32 或 64），取最后一个时间步的隐藏状态接入全连接层输出一个标量预测。训练采用均方误差\n\n$$\\mathcal{L} = \\frac{1}{N}\\sum_{i=1}^{N}(\\hat{y}_i - y_i)^2$$\n\n梯度沿时间反向传播（BPTT）更新门控参数，优化器可用 Adam，并设置批大小、最大轮次与早停。每个轮次依次执行：前向计算得到预测、计算训练损失、反向传播更新权重、在验证集上计算损失；若验证损失连续若干轮不再下降就停止训练并回滚到验证损失最小的权重。训练过程中要固定随机种子，以便重跑时得到可比结果。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "model-lstm-gates",
+            "model-data-preparation"
+          ]
+        }
+      },
+      {
+        "id": "model-code-pytorch-lstm",
+        "moduleId": "lstm-lab-pipeline",
+        "depth": "core",
+        "kind": "code",
+        "title": "模型补充：可直接运行的 PyTorch LSTM 示例",
+        "markdown": "下面脚本把前面的流程串成完整代码：真实数据请自行准备为 `stock.csv`（两列 `date,close`）；若暂时没有数据，可把 `USE_SYNTHETIC_DATA` 改为 `True`，此时使用明确标记的合成序列，仅用于确认代码能跑通，不能当作真实股票数据、行情结论或预测证据。\n\n```python\n'''LSTM 单变量收盘价预测示例（教学用）。\n\n输入文件：./stock.csv，至少包含 date 与 close 两列，例如：\ndate,close\n2024-01-02,102.35\n2024-01-03,103.10\n\n说明：\n1. 真实行情由学习者自行准备并遵守数据源使用条款，本示例不附带任何真实股票数据；\n2. 调试时把 USE_SYNTHETIC_DATA 改为 True 会生成明确标记的合成序列，它只用于跑通代码，\n   不能当作真实股票，也不代表任何行情规律；\n3. 本示例仅做单变量次日收盘价的单步预测，用于学习流程，\n   不构成收益预测或投资建议，也不能证明价格可以被稳定预测。\n'''\n\nimport numpy as np\nimport pandas as pd\nimport torch\nimport torch.nn as nn\nfrom torch.utils.data import Dataset, DataLoader\nimport copy\nimport matplotlib\nmatplotlib.use('Agg')\nimport matplotlib.pyplot as plt\n\nCSV_PATH = 'stock.csv'\nWINDOW = 10\nBATCH_SIZE = 32\nEPOCHS = 1  # 小规模流程测试；完整实验请扩大轮数并观察验证损失\nLR = 1e-2\nSEED = 42\nUSE_SYNTHETIC_DATA = False  # 仅调试用：True 时使用明确标记的合成序列\n\ntorch.manual_seed(SEED)\nnp.random.seed(SEED)\n\n\ndef load_series():\n    if USE_SYNTHETIC_DATA:\n        # 合成数据：只用于确认代码可运行，不是真实股票\n        n = 400\n        rng = np.random.default_rng(SEED)\n        close = 100.0 + np.cumsum(rng.normal(0.0, 1.0, size=n))\n        dates = pd.date_range('2020-01-01', periods=n, freq='B')\n        df = pd.DataFrame({'date': dates, 'close': close})\n    else:\n        df = pd.read_csv(CSV_PATH, parse_dates=['date'])\n        if 'date' not in df.columns or 'close' not in df.columns:\n            raise ValueError('stock.csv 必须包含 date 与 close 两列')\n    df = df[['date', 'close']].dropna().sort_values('date').reset_index(drop=True)\n    return df\n\n\ndef make_windows(values, window):\n    xs, ys = [], []\n    for i in range(len(values) - window):\n        xs.append(values[i:i + window])\n        ys.append(values[i + window])\n    return np.asarray(xs, dtype=np.float32), np.asarray(ys, dtype=np.float32)\n\n\nclass WindowDataset(Dataset):\n    def __init__(self, xs, ys):\n        self.xs = torch.from_numpy(xs).unsqueeze(-1)  # (N, window, 1)\n        self.ys = torch.from_numpy(ys).unsqueeze(-1)  # (N, 1)\n\n    def __len__(self):\n        return len(self.xs)\n\n    def __getitem__(self, idx):\n        return self.xs[idx], self.ys[idx]\n\n\nclass LSTMRegressor(nn.Module):\n    def __init__(self, hidden_size=16):\n        super().__init__()\n        self.lstm = nn.LSTM(input_size=1, hidden_size=hidden_size, batch_first=True)\n        self.head = nn.Linear(hidden_size, 1)\n\n    def forward(self, x):\n        out, _ = self.lstm(x)   # (batch, window, hidden)\n        last = out[:, -1, :]    # 只取最后一个时间步\n        return self.head(last)\n\n\ndef main():\n    df = load_series()\n    close = df['close'].to_numpy(dtype=np.float32)\n    n = len(close)\n    n_train = int(n * 0.6)                # 严格按时间切分：前 60% 训练\n    n_val = int(n * 0.8)                  # 接着 20% 验证，最后 20% 测试\n    train_raw = close[:n_train]\n    # 验证/测试窗口可借用各自区间之前的 WINDOW 天作为上下文，但目标必须落在对应时段\n    val_raw = close[n_train - WINDOW:n_val]\n    test_raw = close[n_val - WINDOW:]\n\n    mean = float(train_raw.mean())        # 缩放参数只由训练段估计\n    std = float(train_raw.std())\n    if std == 0.0:\n        std = 1.0\n    train_scaled = (train_raw - mean) / std\n    val_scaled = (val_raw - mean) / std\n    test_scaled = (test_raw - mean) / std\n\n    x_train, y_train = make_windows(train_scaled, WINDOW)\n    x_val, y_val = make_windows(val_scaled, WINDOW)\n    x_test, y_test = make_windows(test_scaled, WINDOW)\n    assert len(y_val) == len(val_raw) - WINDOW\n    assert len(y_test) == len(test_raw) - WINDOW\n\n    train_loader = DataLoader(WindowDataset(x_train, y_train), batch_size=BATCH_SIZE, shuffle=True)\n    val_loader = DataLoader(WindowDataset(x_val, y_val), batch_size=BATCH_SIZE, shuffle=False)\n    test_loader = DataLoader(WindowDataset(x_test, y_test), batch_size=BATCH_SIZE, shuffle=False)\n\n    device = torch.device('cpu')  # 默认在 CPU 上运行，便于复现；有 GPU 时可自行切换\n    model = LSTMRegressor(hidden_size=16).to(device)\n    criterion = nn.MSELoss()\n    optimizer = torch.optim.Adam(model.parameters(), lr=LR)\n\n    model.train()\n    best_state = copy.deepcopy(model.state_dict())\n    best_val = float('inf')\n    patience = 5\n    wait = 0\n    for epoch in range(EPOCHS):\n        running = 0.0\n        for xb, yb in train_loader:\n            xb, yb = xb.to(device), yb.to(device)\n            optimizer.zero_grad()\n            loss = criterion(model(xb), yb)\n            loss.backward()\n            optimizer.step()\n            running += loss.item() * xb.size(0)\n        train_avg = running / len(train_loader.dataset)\n\n        model.eval()\n        val_sum = 0.0\n        with torch.no_grad():\n            for xb, yb in val_loader:\n                xb, yb = xb.to(device), yb.to(device)\n                val_sum += criterion(model(xb), yb).item() * xb.size(0)\n        val_avg = val_sum / len(val_loader.dataset)\n        model.train()\n\n        if val_avg < best_val:\n            best_val = val_avg\n            best_state = copy.deepcopy(model.state_dict())\n            wait = 0\n        else:\n            wait += 1\n        print(f'epoch {epoch + 1}/{EPOCHS} 训练 MSE {train_avg:.4f} 验证 MSE {val_avg:.4f} 最佳验证 MSE {best_val:.4f}')\n        if wait >= patience:\n            print(f'验证损失连续 {patience} 轮未改善，提前停止')\n            break\n\n    model.load_state_dict(best_state)  # 回滚到验证损失最小的权重\n    model.eval()\n    preds, targets = [], []\n    with torch.no_grad():\n        for xb, yb in test_loader:\n            preds.append(model(xb.to(device)).cpu().numpy().reshape(-1))\n            targets.append(yb.numpy().reshape(-1))\n    pred_scaled = np.concatenate(preds)\n    true_scaled = np.concatenate(targets)\n\n    pred = pred_scaled * std + mean        # 逆缩放回价格尺度\n    true = true_scaled * std + mean\n    baseline = x_test[:, -1] * std + mean  # 朴素基线：用窗口最后一天预测下一天\n\n    mae = float(np.mean(np.abs(pred - true)))\n    rmse = float(np.sqrt(np.mean((pred - true) ** 2)))\n    base_mae = float(np.mean(np.abs(baseline - true)))\n    print(f'MAE={mae:.4f} RMSE={rmse:.4f} 朴素基线 MAE={base_mae:.4f}')\n\n    plt.figure(figsize=(8, 4))\n    plt.plot(true, label='真实收盘价', linewidth=1.5)\n    plt.plot(pred, label='LSTM 预测', linewidth=1.2)\n    plt.plot(baseline, label='朴素基线(昨日价格)', linewidth=1.0, linestyle='--')\n    plt.xlabel('测试期序号')\n    plt.ylabel('收盘价')\n    plt.title('测试期真实值与预测值对比（教学示例）')\n    plt.legend()\n    plt.tight_layout()\n    plt.savefig('lstm_forecast.png', dpi=150)\n    print('已保存对比图 lstm_forecast.png；结果不是收益预测或投资建议。')\n\n\nif __name__ == '__main__':\n    main()\n```\n\n运行前需安装 `pandas`、`numpy`、`torch`、`matplotlib`。脚本默认只训练 1 个轮次，用于先验证流程可执行；扩大轮次后请重新观察验证集损失，不要用测试集反复调参。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "model-data-preparation",
+            "model-training-loop"
+          ]
+        }
+      },
+      {
+        "id": "model-evaluate-visualize",
+        "moduleId": "evaluation-visualization",
+        "depth": "core",
+        "kind": "application",
+        "title": "模型补充：指标、基线与可视化",
+        "markdown": "评估必须在反归一化后的真实价格尺度上进行，并同时报告一个朴素基线——用前一交易日价格作为当日预测（persistence 基线）。常用指标为\n\n$$\\mathrm{MAE} = \\frac{1}{N}\\sum_{i=1}^{N}\\lvert \\hat{y}_i - y_i \\rvert, \\qquad \\mathrm{RMSE} = \\sqrt{\\frac{1}{N}\\sum_{i=1}^{N}(\\hat{y}_i - y_i)^2}$$\n\n$$\\mathrm{MAPE} = \\frac{100\\%}{N}\\sum_{i=1}^{N}\\left\\lvert \\frac{\\hat{y}_i - y_i}{y_i} \\right\\rvert$$\n\n若 LSTM 的误差与 persistence 基线接近，说明模型大多学到了“明天约等于今天”，并不能据此宣称预测有效。可视化建议包含三张图：训练/验证损失随轮次的变化（判断是否过拟合）、测试段真实价格与预测价格的折线对比（观察趋势跟随与滞后）、预测误差随时间的分布或直方图（观察误差是否集中在某些行情阶段）。对比可视化时要把基线曲线一并画出，否则容易高估模型。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "model-training-loop"
+          ]
+        }
+      },
+      {
+        "id": "model-univariate-limits",
+        "moduleId": "risk-review",
+        "depth": "support",
+        "kind": "warning",
+        "title": "模型补充：单变量预测的边界",
+        "markdown": "上面的示例只使用收盘价这一条历史序列，这是有意保留的教学简化，但必须清楚它的局限：\n\n- **信息不足**：模型看不到成交量、财务公告、行业与宏观事件，也没有利用同一时段其他股票的信息，因此无法据此判断价格为何变化。\n- **非平稳**：价格水平会随市场整体波动而漂移，用训练段估计的缩放参数在测试段可能很快失配，误差会在行情切换时突然变大。\n- **基线陷阱**：若预测曲线几乎复制上一日价格，说明模型学到的主要是随机游走式的惯性；此时必须与 persistence 基线比较，只有稳定优于基线且差异具有实际意义，才谈得上有预测价值。\n- **不是收益结论**：本实验评估的是单步价格拟合，不涉及仓位、成本与滑点，任何指标都不能解释为收益预测或投资建议，也不能用来断言股价可以被稳定预测。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "model-code-pytorch-lstm",
+            "model-evaluate-visualize"
+          ]
+        }
+      },
+      {
+        "id": "model-pitfalls",
+        "moduleId": "risk-review",
+        "depth": "support",
+        "kind": "misconception",
+        "title": "模型补充：症状—成因—修复检查表",
+        "markdown": "- **症状：测试误差异常低。** 常见成因是用全量数据做归一化、把目标时点之后的数据放进输入窗口、或随机打乱后再切分，导致未来信息泄漏。修复：只用训练集估计统计量，严格按时间切分；测试样本可借用更早区间（含训练段末尾）的历史作为输入上下文，但目标必须落在测试时段，且输入不得包含目标之后的数据。不能因为输入窗口跨段就删掉测试段前 $T$ 个目标来回避。\n- **症状：训练损失持续下降而验证损失上升。** 这是过拟合，可能是网络过大、训练过久或样本太少。修复：减小隐藏单元数、加 dropout 或权重衰减、早停，并增大验证集比例。\n- **症状：预测曲线整体滞后于真实曲线。** 价格近似随机游走，单步预测很容易退化为“复制昨日价格”。修复：改用收益率预测、加入多步评估，并始终与 persistence 基线对比。\n- **症状：更换随机种子后指标大幅波动。** 说明结论对初始化或数据划分敏感。修复：固定种子并多次重复实验，报告均值与波动范围。\n- **症状：把回测收益当作结论。** 行情分布漂移、交易成本与滑点都会改变实际结果，实验室结论只能说明方法流程，不能直接用于投资决策。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "model-data-preparation",
+            "model-evaluate-visualize"
+          ]
+        }
+      },
+      {
+        "id": "model-summary",
+        "moduleId": "wrap-up",
+        "depth": "core",
+        "kind": "summary",
+        "title": "模型补充：实验检查清单与迁移",
+        "markdown": "完成本实验后，用下面的清单自查：\n\n1. 预测目标已明确为价格或收益率，并对非平稳性有说明；\n2. 复权、缺失值处理与对齐方式已记录；\n3. 归一化参数只来自训练集，切分严格按时间且无重叠；\n4. 滑动窗口长度 $T$ 与特征维度已固定，输入形状为 `(样本数, T, 特征数)`；\n5. 训练有早停与固定种子，验证损失用于选择权重；\n6. 指标在反归一化尺度上计算，并与 persistence 基线对比；\n7. 损失曲线、预测曲线与误差分布三张图齐全，结论限定了适用条件。\n\n同一套流程可以迁移到销量、流量、传感器读数等时序任务，只需替换特征与预测目标；但无论任务如何变化，“防止未来信息进入训练”和“与朴素基线对比”都是不可省略的步骤。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "model-evaluate-visualize",
+            "model-pitfalls"
+          ]
+        }
+      },
+      {
+        "id": "anchor-boltzmann-machine",
+        "moduleId": "extension-reading",
+        "depth": "advanced",
+        "kind": "note",
+        "title": "教材延伸：Boltzmann 机与受限 Boltzmann 机",
+        "markdown": "教材把 Boltzmann 机作为递归神经网络与基于能量的模型介绍：它为网络状态定义能量，训练就是最小化能量函数。神经元分为表示数据输入输出的显层与表示内在表达的隐层，且都是布尔型。令状态向量 $\\boldsymbol{s} \\in \\{0,1\\}^n$，则能量为 $E(\\boldsymbol{s}) = -\\sum_{i=1}^{n-1}\\sum_{j=i+1}^{n} w_{ij}s_i s_j - \\sum_{i=1}^{n}\\theta_i s_i$，网络最终达到 Boltzmann 分布 $P(\\boldsymbol{s}) = \\dfrac{e^{-E(\\boldsymbol{s})}}{\\sum_{\\boldsymbol{t}} e^{-E(\\boldsymbol{t})}}$。标准 Boltzmann 机是全连接图，训练复杂度很高，实际多用只保留显层与隐层之间连接的受限 Boltzmann 机，并用对比散度算法训练。这一部分与本次实验无直接流程关系，但提供了“用能量刻画状态”的另一条建模思路。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1d0bf30c98851dd466e39864",
+              "blockIds": [
+                "block-000076"
+              ],
+              "headingPath": [
+                "Boltzmann机"
+              ],
+              "lineStart": 2508,
+              "lineEnd": 2556,
+              "assetRefs": [
+                "parts/part-0002/images/9569d02c8288a0a03da54690001fdba7b51f0dcdef3d2d2510bc2bb3b3be2001.jpg",
+                "parts/part-0002/images/a972411906cd2546613009a957de51396930b031b380ea2dbf3bbca9183438be.jpg"
+              ],
+              "excerptSha256": "d3b56fae661da089b6dd578ed3f8caf1163b97666001913caf9bf4115f42670a"
+            }
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "lstm-lab-self-check",
+        "type": "formative-check",
+        "anchorBlockId": "model-summary",
+        "moduleId": "wrap-up",
+        "depth": "core",
+        "title": "流程自查：找出数据泄漏",
+        "outcomeRefs": [
+          "avoid-leakage",
+          "design-lstm-pipeline"
+        ],
+        "learningPurpose": "检查学习者能否在实际实验配置中定位未来信息泄漏并给出修复方案。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "model-data-preparation",
+            "model-pitfalls"
+          ]
+        },
+        "config": {
+          "attempts": 2,
+          "items": [
+            "用全量数据计算均值方差后归一化",
+            "输入窗口包含目标时点之后的数据",
+            "训练目标落入测试时段",
+            "对时间序列做随机 K 折切分，使训练见过未来样本"
+          ]
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "请从“全量归一化、输入包含目标之后的数据、训练目标进入测试时段、随机 K 折切分”四项中找出未来信息泄漏并写出修复方式；注意测试窗口借用更早（含训练段末尾）的历史上下文是允许的，不应判为泄漏。"
+        }
+      }
+    ]
+  },
+  "subtitle": "神经网络",
+  "clusterId": "cluster-neural-network",
+  "clusterIds": [
+    "cluster-neural-network"
+  ],
+  "role": "leaf",
+  "related": [
+    "lab-mnist-classification"
+  ],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-1d0bf30c98851dd466e39864",
+      "blockIds": [
+        "block-000070"
+      ],
+      "headingPath": [
+        "其他常见神经网络"
+      ],
+      "lineStart": 2416,
+      "lineEnd": 2419,
+      "assetRefs": [],
+      "excerptSha256": "7140bd4e3de4be7d2e6939dff99351abca99a6aaa149d8aa4878e9474e1bff77"
+    },
+    {
+      "materialId": "doc-1d0bf30c98851dd466e39864",
+      "blockIds": [
+        "block-000071"
+      ],
+      "headingPath": [
+        "RBF网络"
+      ],
+      "lineStart": 2420,
+      "lineEnd": 2439,
+      "assetRefs": [],
+      "excerptSha256": "d49477b3b9907acf42f651203dddcf5e9cd6ccf45fdbe6a9e4249235ac2847ff"
+    },
+    {
+      "materialId": "doc-1d0bf30c98851dd466e39864",
+      "blockIds": [
+        "block-000072"
+      ],
+      "headingPath": [
+        "ART网络"
+      ],
+      "lineStart": 2440,
+      "lineEnd": 2461,
+      "assetRefs": [],
+      "excerptSha256": "26b15e6bb53a88ab4a07f65ebcb900313356501ad4bd4520b907fdca6fbf0789"
+    },
+    {
+      "materialId": "doc-1d0bf30c98851dd466e39864",
+      "blockIds": [
+        "block-000073"
+      ],
+      "headingPath": [
+        "SOM网络"
+      ],
+      "lineStart": 2462,
+      "lineEnd": 2474,
+      "assetRefs": [
+        "parts/part-0002/images/d99fe2132cb51dd8a1ac3431dbd761ff61f4e99a6369c87677e6f91fe17a5e6c.jpg"
+      ],
+      "excerptSha256": "dbacb318c3aa2ffbaf7c2bede52c662267643b375d5e4231c02acd0016966773"
+    },
+    {
+      "materialId": "doc-1d0bf30c98851dd466e39864",
+      "blockIds": [
+        "block-000074"
+      ],
+      "headingPath": [
+        "级联相关网络"
+      ],
+      "lineStart": 2475,
+      "lineEnd": 2498,
+      "assetRefs": [
+        "parts/part-0002/images/eca24b5de734787a99bf62ccf9aee73993eb8f8e5531cc9787643f9cc85ebc28.jpg",
+        "parts/part-0002/images/e7e100cc5567bc1d75e1754c3a2c1ae0a6e9c7d6fe343ea4e1ad6e0183db20e4.jpg",
+        "parts/part-0002/images/ef2ff1c0225335c3b40d090153c26c6fd36defd5266b8766e2d5d87fb1608616.jpg"
+      ],
+      "excerptSha256": "decc6a386d08ee6b4b99d0cc87868f244bd9019f6921679aadb23ed3da60cd77"
+    },
+    {
+      "materialId": "doc-1d0bf30c98851dd466e39864",
+      "blockIds": [
+        "block-000075"
+      ],
+      "headingPath": [
+        "Elman网络"
+      ],
+      "lineStart": 2499,
+      "lineEnd": 2507,
+      "assetRefs": [
+        "parts/part-0002/images/e345f892fc4bd77ba0ba3d2da21768bff11da33be1928305938fe0914dc11834.jpg"
+      ],
+      "excerptSha256": "6ddb60d456c34cabc6edab5c8bbb142e5352ad8d0a55f87f4ec84ef4795373a3"
+    },
+    {
+      "materialId": "doc-1d0bf30c98851dd466e39864",
+      "blockIds": [
+        "block-000076"
+      ],
+      "headingPath": [
+        "Boltzmann机"
+      ],
+      "lineStart": 2508,
+      "lineEnd": 2556,
+      "assetRefs": [
+        "parts/part-0002/images/9569d02c8288a0a03da54690001fdba7b51f0dcdef3d2d2510bc2bb3b3be2001.jpg",
+        "parts/part-0002/images/a972411906cd2546613009a957de51396930b031b380ea2dbf3bbca9183438be.jpg"
+      ],
+      "excerptSha256": "d3b56fae661da089b6dd578ed3f8caf1163b97666001913caf9bf4115f42670a"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    1197,
+    546
+  ],
+  "scale": 0.68
+}

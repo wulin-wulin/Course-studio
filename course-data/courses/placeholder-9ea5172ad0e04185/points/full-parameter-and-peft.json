@@ -1,0 +1,972 @@
+{
+  "id": "full-parameter-and-peft",
+  "title": "全参数微调与参数高效微调技术",
+  "shortSummary": "全参数微调与LoRA等参数高效微调的原理、显存开销与适用场景。",
+  "keyTerms": [
+    "全参数微调",
+    "参数高效微调",
+    "LoRA",
+    "显存"
+  ],
+  "animationType": "none",
+  "difficulty": "中等",
+  "importance": 0.85,
+  "prerequisites": [
+    "llm-transformer-architecture",
+    "fine-tuning-overview"
+  ],
+  "origin": "llm-extension",
+  "content": {
+    "schema_version": "textbook-content/2.0",
+    "learningDesign": {
+      "primaryPattern": "concept-quantitative-comparison",
+      "adaptationLevel": "balanced",
+      "editorialPolicy": "保留教材对全参数微调训练设置、LoRA 公式与显存账本的定义和数值，围绕资源约束重排为“背景—定义—机理—估算—比较—选择”，并补充解释性推导、对比表与检查题。",
+      "estimatedMinutes": 24,
+      "outcomes": [
+        {
+          "id": "explain-full-vs-peft",
+          "text": "区分全参数微调与参数高效微调，说明二者在可训练参数范围与资源开销上的根本差异。"
+        },
+        {
+          "id": "explain-lora-mechanism",
+          "text": "用低秩分解公式解释 LoRA 如何冻结原权重、训练少量参数并在推理前合并。"
+        },
+        {
+          "id": "estimate-lora-memory",
+          "text": "依据参数量与优化器状态的构成，估算 LoRA 相对全参数微调节省的显存。"
+        },
+        {
+          "id": "select-peft-method",
+          "text": "根据任务目标与显存约束，在 LoRA、AdaLoRA、QLoRA、适配器、前缀与提示微调之间做出有依据的取舍。"
+        }
+      ],
+      "misconceptions": [
+        "把 LoRA 归入全参数微调，误以为它仍然更新原始权重矩阵。",
+        "认为 LoRA 会在推理阶段持续增加额外计算开销，忽略了权重合并。",
+        "把参数高效微调等同于量化为低比特推理，混淆了“少训练参数”与“低精度存储”。"
+      ],
+      "modules": [
+        {
+          "id": "full-finetune-background",
+          "title": "全参数微调的训练设置与数据组织",
+          "role": "problem-context",
+          "description": "从指令微调的训练设置与三种数据组织策略说明全参数微调怎么做，以及其资源代价来自何处。",
+          "outcomeRefs": [
+            "explain-full-vs-peft"
+          ],
+          "order": 0
+        },
+        {
+          "id": "peft-definition",
+          "title": "参数高效微调的定位与目标",
+          "role": "concept",
+          "description": "界定参数高效微调要解决的问题与判定标准，并澄清它与其他压缩路线的边界。",
+          "outcomeRefs": [
+            "explain-full-vs-peft"
+          ],
+          "order": 1
+        },
+        {
+          "id": "lora-mechanism",
+          "title": "LoRA 的低秩适配机制",
+          "role": "worked-example",
+          "description": "通过更新分解、前向改写与合并过程理解 LoRA 的训练对象。",
+          "outcomeRefs": [
+            "explain-lora-mechanism"
+          ],
+          "order": 2
+        },
+        {
+          "id": "lora-memory",
+          "title": "LoRA 的显存账本",
+          "role": "quantitative",
+          "description": "由参数量、梯度与优化器状态推算 LoRA 显存，并与全量微调的 16P 对照。",
+          "outcomeRefs": [
+            "estimate-lora-memory"
+          ],
+          "order": 3
+        },
+        {
+          "id": "peft-family",
+          "title": "变种与其他高效微调方法的比较",
+          "role": "comparison",
+          "description": "统一维度比较 LoRA 变种、适配器、前缀与提示微调的可训练参数位置与推理影响。",
+          "outcomeRefs": [
+            "select-peft-method",
+            "explain-lora-mechanism"
+          ],
+          "order": 4
+        },
+        {
+          "id": "selection-check",
+          "title": "方法选择与达成检查",
+          "role": "check",
+          "description": "把资源与任务约束转成选型规则，并通过检查题验证迁移能力。",
+          "outcomeRefs": [
+            "select-peft-method",
+            "estimate-lora-memory"
+          ],
+          "order": 5
+        }
+      ],
+      "completion": {
+        "outcomeRefs": [
+          "explain-full-vs-peft",
+          "explain-lora-mechanism",
+          "estimate-lora-memory",
+          "select-peft-method"
+        ],
+        "method": "完成选型检查题，并依据显存构成说明理由。",
+        "successCriteria": [
+          "能写出 LoRA 的前向公式与合并公式",
+          "能说明 LoRA 显存为何主要由冻结的 2P 部分占据",
+          "能针对给定显存与任务约束选出一个方法并给出取舍依据"
+        ],
+        "exerciseBlockId": "model-check-exercise",
+        "summaryBlockId": "model-method-selection",
+        "nextPointId": "instruction-tuning"
+      }
+    },
+    "blocks": [
+      {
+        "id": "textbook-training-strategy-intro",
+        "moduleId": "full-finetune-background",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "指令微调阶段的训练设置",
+        "markdown": "指令微调在训练方式上与预训练高度相似，很多设置包括数据组织形式都可以沿用预训练阶段采用的技术。差别主要出现在目标函数、批次大小与学习率等细节上，而这些细节决定了全参数微调的算力与显存代价。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000164"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "指令微调的训练策略"
+              ],
+              "lineStart": 2660,
+              "lineEnd": 2663,
+              "assetRefs": [],
+              "excerptSha256": "0d88138b6717620c45eafecead9923c4d92abff2dd045f8a8b9ed7e21205dbab"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-optimization-settings",
+        "moduleId": "full-finetune-background",
+        "depth": "core",
+        "kind": "mechanism",
+        "title": "优化设置：损失、批次与多轮掩码",
+        "markdown": "优化器（AdamW 或 Adafactor）、权重衰减与梯度裁剪、3D 并行、ZeRO 和混合精度训练都可以沿用预训练的做法。与预训练不同之处主要有三点：\n\n- **目标函数**：预训练采用语言建模损失，在每个词元上计算损失；指令微调可视为有监督训练，采用序列到序列损失，只在输出部分计算损失，不计算输入部分的损失。\n- **批次大小与学习率**：预训练已得到较好参数，指令微调只需用小批次和小学习率做小幅调整。例如 InstructGPT(175B) 的批次大小为 8、学习率恒定为 $5.03\\times10^{-6}$；Alpaca(7B) 的批次大小为 128，学习率预热到 $2\\times10^{-5}$ 后采用余弦衰减。\n- **多轮对话的高效训练**：与其把一段多轮对话拆成多个样本分别训练，不如把所有轮次一次性输入，通过损失掩码只在每轮模型输出上计算损失，从而减少重复前缀计算的开销。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000165"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "优化设置"
+              ],
+              "lineStart": 2664,
+              "lineEnd": 2673,
+              "assetRefs": [],
+              "excerptSha256": "5847d759fb4b468a57a46ba129efbe6284ff296fff51dd61e6fc94691e19f271"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-full-finetune-cost",
+        "moduleId": "full-finetune-background",
+        "depth": "support",
+        "kind": "note",
+        "title": "模型补充：全参数微调的代价从何而来",
+        "markdown": "上面的设置只改变了怎么算损失、用多大的步长和怎样组织样本，但没有改变“更新模型全部参数”这一事实。既然每个参数都要参与梯度计算并保留优化器状态，参数规模越大，参数本身、梯度和优化器状态占用的显存就越多。这种随模型规模线性膨胀的训练成本，正是参数高效微调要解决的问题；后文会给出具体的显存倍数对照。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-optimization-settings"
+          ]
+        }
+      },
+      {
+        "id": "textbook-data-balance",
+        "moduleId": "full-finetune-background",
+        "depth": "support",
+        "kind": "procedure",
+        "title": "数据组织策略一：平衡数据分布",
+        "markdown": "单一指令数据集通常只能增强模型某些方面的能力。常见做法是混合多个指令数据集，并按样本比例采样：把所有数据集合并后，从混合集合中等概率采样每个实例，例如混合 NLP 任务数据（FLAN v2）、对话数据（ShareGPT）和合成数据（GPT4-Alpaca）。\n\n提高高质量数据集（如 FLAN 和 P3）的采样比例通常带来性能提升。FLAN v2 使用的混合比例为 46% 的 FLAN、27.9% 的 T0、24.2% 的 NIV2 和 1.8% 的 CoT。为避免大数据集主导采样，还会设置最大容量限制每个数据集可采样的实例数，实践中通常为几千到几万个实例。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000166"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "数据组织策略"
+              ],
+              "lineStart": 2674,
+              "lineEnd": 2677,
+              "assetRefs": [],
+              "excerptSha256": "3fd8d1db26a7dca3ab11f665da01de9e255bc29f9dc1d4d59788b4065d710ed0"
+            },
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000167"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "平衡数据分布"
+              ],
+              "lineStart": 2678,
+              "lineEnd": 2685,
+              "assetRefs": [],
+              "excerptSha256": "ef4df70d6240542bc017e324bffd782c0906d773b055584697a2021e16f8be0d"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-multistage",
+        "moduleId": "full-finetune-background",
+        "depth": "support",
+        "kind": "procedure",
+        "title": "数据组织策略二：多阶段指令数据微调",
+        "markdown": "不同来源的指令数据数量不同、内容差异较大，需要有效调度。YuLan-Chat-3 采用“多阶段指令微调”：先用大规模 NLP 任务指令数据微调，再用更多样的日常对话指令和合成指令继续微调；为避免能力遗忘，第二阶段会加入一些 NLP 指令数据。这类策略也可用于其他训练设置，例如随阶段逐步提高指令难度和复杂性，以提升遵循复杂指令的能力。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000168"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "多阶段指令数据微调"
+              ],
+              "lineStart": 2686,
+              "lineEnd": 2689,
+              "assetRefs": [],
+              "excerptSha256": "f47b5a91df4f96bacbc3a9a1fd246b8b7bb180a712c2a854e83b2ef110cc1f66"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-pretrain-mix",
+        "moduleId": "full-finetune-background",
+        "depth": "support",
+        "kind": "procedure",
+        "title": "数据组织策略三：结合预训练数据与指令数据",
+        "markdown": "在指令微调期间引入预训练数据可视为一种正则化。OPT-IML 在指令微调阶段引入 5% 的预训练数据，在分类和生成任务上都有增益；但继续增加预训练数据虽有利于生成任务，却可能损失分类任务表现。\n\n反过来把指令数据引入预训练阶段也很常见：GLM-130B 的预训练由 95% 的传统自监督预训练和 5% 的指令微调任务混合组成；MiniCPM 在预训练与指令微调之间加入“退火阶段”，混合使用高质量预训练数据与指令数据，实验表明优于先预训练再指令微调的两阶段策略。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000169"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "结合预训练数据与指令微调数据"
+              ],
+              "lineStart": 2690,
+              "lineEnd": 2693,
+              "assetRefs": [],
+              "excerptSha256": "816b40adcc7817c1a279f9c7be6ae8a79a5314f4a79cd7942b9eb0b71f7d1732"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-training-takeaway",
+        "moduleId": "full-finetune-background",
+        "depth": "support",
+        "kind": "summary",
+        "title": "模型补充：数据策略不改变全参数更新的负担",
+        "markdown": "这三种数据组织策略调整的是数据配比与训练阶段顺序：平衡采样影响各类能力的覆盖，多阶段调度影响能力习得的先后，混入预训练数据起正则化作用。它们改善的是全参数微调的效果与稳定性，却不会减少需要更新的参数量。因此“把数据配好”和“把训练变省”是两个正交的问题，后者正是下一模块要讨论的参数高效微调。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-data-balance",
+            "textbook-multistage",
+            "textbook-pretrain-mix"
+          ]
+        }
+      },
+      {
+        "id": "textbook-peft-definition",
+        "moduleId": "peft-definition",
+        "depth": "core",
+        "kind": "definition",
+        "title": "参数高效微调的定义与目标",
+        "markdown": "由于大语言模型参数量巨大，进行全参数微调需要较多的算力资源开销。参数高效微调（Parameter-efficient Fine-tuning）也称为轻量化微调（Lightweight Fine-tuning），旨在减少需要训练的模型参数量，同时保证微调后的模型性能能够与全量微调的表现相媲美。教材先介绍常用于 Transformer 架构的参数高效微调方法，再以 LoRA 为例介绍其代码实现。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "quote",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000170"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "参数高效的模型微调"
+              ],
+              "lineStart": 2694,
+              "lineEnd": 2697,
+              "assetRefs": [],
+              "excerptSha256": "72cce211fe54eab2ada50af585dc571c86a272d00f53eb46b6d59cbb7c287e9e"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-peft-boundary",
+        "moduleId": "peft-definition",
+        "depth": "support",
+        "kind": "misconception",
+        "title": "模型补充：参数高效微调的判定与边界",
+        "markdown": "判断一种方法是否属于参数高效微调，看的是它约束了“训练时更新哪些参数”，而不是看它是否压缩了模型。以 LoRA 为例，原始权重保持冻结、以原有精度参与前向计算，被优化的只是新增的低秩矩阵。把模型权重量化为低比特属于另一条路线：只有在与 LoRA 组合（如 QLoRA 把原始权重压到 4 比特）时才同时涉及两者。同理，LoRA 训练完成后可与原权重合并，推理路径与普通线性层一致，因此不能笼统地说 LoRA 会增加推理开销或降低推理精度。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-peft-definition"
+          ]
+        }
+      },
+      {
+        "id": "textbook-lora-overview",
+        "moduleId": "lora-mechanism",
+        "depth": "core",
+        "kind": "explanation",
+        "title": "低秩适配（LoRA）概述",
+        "markdown": "教材以图 7.3 给出 LoRA 微调的示意图，先介绍基础的低秩适配（Low-Rank Adaptation, LoRA）技术，再介绍它的变种以及在大模型场景下的应用。理解 LoRA 的关键，是看它把“更新哪些参数”从整个参数矩阵缩小为两个窄矩阵。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000171"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "低秩适配微调方法"
+              ],
+              "lineStart": 2698,
+              "lineEnd": 2704,
+              "assetRefs": [
+                "parts/part-0002/images/7822702fed112c4d9a9f959f793fb8368fe3b978ace80e3cc9ca965958b0148e.jpg"
+              ],
+              "excerptSha256": "ccd514670b68db3a7a228488221d2acb6a2555dbc97739475530d186716ac234"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-lora-basic",
+        "moduleId": "lora-mechanism",
+        "depth": "core",
+        "kind": "formula",
+        "title": "LoRA 的更新分解、前向计算与合并",
+        "markdown": "大语言模型包含大量线性变换层，参数矩阵维度通常很高。研究者发现模型针对特定任务适配时，参数矩阵往往是过参数化的，存在一个较低的内在秩。设原参数矩阵为 $W_0$，其更新可以一般地写成\n\n$$W = W_0 + \\Delta W$$\n\nLoRA 冻结原始矩阵 $W_0 \\in \\mathbb{R}^{H \\times H}$，用两个低秩矩阵 $A \\in \\mathbb{R}^{H \\times R}$ 与 $B \\in \\mathbb{R}^{H \\times R}$ 近似更新矩阵 $\\Delta W = A \\cdot B^{\\top}$，其中 $R \\ll H$ 是减小后的秩。微调期间 $W_0$ 不被更新，$A$ 和 $B$ 是可训练参数。前向传播由 $\\boldsymbol{h} = \\boldsymbol{W}_0 \\cdot \\boldsymbol{x}$ 改为\n\n$$\\boldsymbol{h} = \\boldsymbol{W}_0 \\cdot \\boldsymbol{x} + \\boldsymbol{A} \\cdot \\boldsymbol{B}^{\\top} \\cdot \\boldsymbol{x}$$\n\n训练完成后把 $W_0$ 与训练得到的权重合并为 $W = W_0 + A \\cdot B^{\\top}$，得到更新后的参数矩阵，因此 LoRA 微调得到的模型在解码时不会增加额外开销。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000172"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "LoRA 基础"
+              ],
+              "lineStart": 2705,
+              "lineEnd": 2720,
+              "assetRefs": [],
+              "excerptSha256": "60b473b044684ce628c339acba882a9220fbee0479dc6d55f34e42aeb6732c89"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-lora-intuition",
+        "moduleId": "lora-mechanism",
+        "depth": "support",
+        "kind": "note",
+        "title": "模型补充：低秩为什么省参数",
+        "markdown": "可以把 $\\Delta W$ 想成一张 $H \\times H$ 的大表格，LoRA 假设这张表格的有效信息可以由 $H \\times R$ 的窄矩阵经一次矩阵乘法重建。当 $R$ 远小于 $H$ 时，需要训练和保存的元素数从 $H^2$ 量级降到 $HR$ 量级，而原矩阵完全不动。合并后 $W$ 的形状与普通线性层相同，推理时不再有低秩分支，所以“训练省”与“推理不额外花”可以同时成立。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-lora-basic"
+          ]
+        }
+      },
+      {
+        "id": "textbook-lora-memory",
+        "moduleId": "lora-memory",
+        "depth": "core",
+        "kind": "formula",
+        "title": "LoRA 所需的显存估算",
+        "markdown": "以不使用 ZeRO 为例。设 LoRA 需要训练的参数量为 $P_{\\mathrm{LoRA}}$，模型原始参数为 $P$。显存主要由模型参数与优化器占据，其他部分占比很小，可以忽略。LoRA 需要保存的模型参数量为 $2P + 2P_{\\mathrm{LoRA}}$，梯度与优化器参数合计\n\n$$2P_{\\mathrm{LoRA}} + 4P_{\\mathrm{LoRA}} + 4P_{\\mathrm{LoRA}} + 4P_{\\mathrm{LoRA}} = 14P_{\\mathrm{LoRA}}$$\n\n因此 LoRA 微调所需显存从全量微调的 $16P$ 大幅减少为 $2P + 16P_{\\mathrm{LoRA}}$。LoRA 主要应用于每个多头注意力层的 4 个线性变换矩阵（$W^Q, W^K, W^V, W^O \\in \\mathbb{R}^{H \\times H}$），于是\n\n$$P_{\\mathrm{LoRA}} = 4 \\cdot 2 \\cdot L \\cdot H \\cdot R$$\n\n其中 $L$、$H$、$R$ 分别是模型层数、隐藏状态（模型）维度和秩。这里的 $H$ 指隐藏状态/模型维度，不是前馈网络（FFN）的扩张维度。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000173"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "LoRA 所需的显存估计"
+              ],
+              "lineStart": 2721,
+              "lineEnd": 2724,
+              "assetRefs": [],
+              "excerptSha256": "f447955260c4b47c3611d36acfab59ccc1b5cb931e5ad9c0179a0b4053ba9a98"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-lora-memory-example",
+        "moduleId": "lora-memory",
+        "depth": "core",
+        "kind": "worked-example",
+        "title": "模型补充：LLaMA-7B 的显存对照算例",
+        "markdown": "以 LLaMA(7B)（$L = 32$、$H = 4096$）为例，取常见秩 $R = 8$：\n\n$$P_{\\mathrm{LoRA}} = 4 \\cdot 2 \\cdot 32 \\cdot 4096 \\cdot 8 = 8{,}388{,}608$$\n\n本算例不单列 $P$，而是与教材结果对齐后由 $16P = 107{,}814{,}649{,}856$ 反推得到 $P = 6{,}738{,}415{,}616$（约 6.74B）；名称中的“7B”是近似量级。代入这一取值，$2P + 16P_{\\mathrm{LoRA}} = 13{,}611{,}048{,}960$，与教材一致。教材以十进制 GB 标注：约 14 GB 对应 LoRA 的 $2P + 16P_{\\mathrm{LoRA}}$，约 108 GB 对应全量微调的 $16P$，二者都不是 GiB。显存需求从 108 GB 降到 14 GB。注意 14 GB 中绝大部分仍是冻结的原模型参数（约 $2P$），真正由 LoRA 引入的开销只有 $16P_{\\mathrm{LoRA}}$。由于 $P_{\\mathrm{LoRA}} \\ll P$，可以近似认为轻量化微调把显存从 $16P$ 降到 $2P$。\n\n这些数字只估算模型状态本身——参数、梯度与优化器状态，按教材口径忽略了占比很小的其他部分。真实训练还要为激活值、临时缓冲与运行时开销预留显存，因此不能用 14 GB 的估算保证整机一定能训练；它只说明两条路线之间的相对差距。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-lora-memory"
+          ]
+        }
+      },
+      {
+        "id": "textbook-lora-variants",
+        "moduleId": "peft-family",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "LoRA 变种：AdaLoRA 与 QLoRA",
+        "markdown": "原始 LoRA 中每个低秩矩阵的秩被设为固定且相同的数值，训练中无法调整，忽略了不同秩在微调任务中的差异化影响，因此得到的低秩矩阵往往并非最优。\n\n- **AdaLoRA** 引入动态低秩适应：训练中按损失衡量各参数矩阵的重要性，重要的矩阵分配更高秩以学习任务信息，次要的矩阵分配更低秩以防过拟合并节省计算，同时控制训练的参数总量。\n- **QLoRA** 把原始参数矩阵量化为 4 比特，低秩部分仍用 16 比特训练，在保持微调效果的同时进一步省显存。对参数量为 $P$ 的模型，QLoRA 的显存由 LoRA 的约 $2P$ 降到约 $0.5P$，因此可以在一张 A6000（48GB）上微调 65B 模型，接近 16 比特模型微调的性能。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000174"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "LoRA 变种"
+              ],
+              "lineStart": 2725,
+              "lineEnd": 2728,
+              "assetRefs": [],
+              "excerptSha256": "474106eaf9a7f390969d4470ebdf3eaa4a90614bcb162e3293d4b04f1ce35c32"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-lora-application",
+        "moduleId": "peft-family",
+        "depth": "support",
+        "kind": "application",
+        "title": "LoRA 在大语言模型中的应用",
+        "markdown": "相关研究在超过一百个自然语言处理任务上全面对比了全参数微调与各类参数高效微调。与全参数微调相比，LoRA 在保证模型效果的同时能显著降低训练成本，被广泛应用于 LLaMA、BLOOM 等开源大模型。例如 Alpaca-LoRA 是基于 7B 的 LLaMA 在 52K 条合成数据上做 LoRA 微调得到的轻量化版本；开源社区还用 LoRA 覆盖了中文、泰语、西班牙语等语言，以及对话、数学、代码等领域。总体而言，LoRA 在各类高效微调中表现相对较好、需要训练的参数少且易于实现。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000175"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "LoRA 在大语言模型中的应用"
+              ],
+              "lineStart": 2729,
+              "lineEnd": 2732,
+              "assetRefs": [],
+              "excerptSha256": "a1fbf9e9b482a01072acf8c691a00d8f0dc92a4655c6f9a5fa336893859d1019"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-other-peft-intro",
+        "moduleId": "peft-family",
+        "depth": "support",
+        "kind": "explanation",
+        "title": "其他高效微调方法概览",
+        "markdown": "除 LoRA 外，教材还介绍适配器微调、前缀微调和提示微调（对应图 7.4–7.6）。这三种方法在预训练语言模型中被广泛使用，但在大语言模型中的应用相对较少；为内容完整性，教材一并介绍。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000176"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "其他高效微调方法"
+              ],
+              "lineStart": 2733,
+              "lineEnd": 2739,
+              "assetRefs": [
+                "parts/part-0002/images/5e6f21174c3bc41d07280d8f595ee3fc6dafb337f2f71de6866ee5a3d03ca518.jpg"
+              ],
+              "excerptSha256": "b942241097e6429c06a3789f49e2ef64d619425e14516cc5fdec469d1a7c4653"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-adapter-tuning",
+        "moduleId": "peft-family",
+        "depth": "support",
+        "kind": "mechanism",
+        "title": "适配器微调",
+        "markdown": "适配器微调（Adapter Tuning）在 Transformer 中引入小型神经网络模块（适配器），采用瓶颈结构：先把特征向量压缩到较低维度，经激活函数做非线性变换，再恢复原维度。形式化地写为\n\n$$\\boldsymbol{h} = \\boldsymbol{h} + \\sigma(\\boldsymbol{h} \\cdot \\boldsymbol{W}^{d}) \\cdot \\boldsymbol{W}^{u}$$\n\n其中 $\\boldsymbol{W}^{d} \\in \\mathbb{R}^{H \\times R}$、$\\boldsymbol{W}^{u} \\in \\mathbb{R}^{R \\times H}$，且 $R \\ll H$。适配器通常集成到每一层，串行插入在多头注意力层和前馈网络层之后、层归一化之前。微调时只优化适配器，原始语言模型参数保持不变，从而减少需要训练的参数数量。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000177"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "适配器微调"
+              ],
+              "lineStart": 2740,
+              "lineEnd": 2749,
+              "assetRefs": [],
+              "excerptSha256": "86e262233fe10bec5f509c7eadc136f82bd50f3ada757c5ece267f583ea3e8b9"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-prefix-tuning",
+        "moduleId": "peft-family",
+        "depth": "support",
+        "kind": "mechanism",
+        "title": "前缀微调",
+        "markdown": "前缀微调（Prefix Tuning）在每个多头注意力层加入一组前缀参数，组成可训练的连续矩阵，可视为若干虚拟词元的嵌入向量。实现上把一系列前缀词元拼接到每个注意力的键向量与值向量之前，每个头的计算变为\n\n$$\\text{head} = \\text{Attention}(X W^{Q},\\ P^{K} \\oplus X W^{K},\\ P^{V} \\oplus X W^{V})$$\n\n其中 $\\oplus$ 表示矩阵拼接，$P^{K}, P^{V} \\in \\mathbb{R}^{L \\times H}$，$L$ 是前缀向量长度，一般在 10 到 100 之间。为稳定训练，研究者引入多层感知机映射函数 $P = \\mathrm{MLP}_{\\theta}(P')$ 做重参数化，优化后舍弃映射函数，只保留最终得到的前缀参数 $P$。整个模型中只有前缀参数被训练。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000178"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "前缀微调"
+              ],
+              "lineStart": 2750,
+              "lineEnd": 2762,
+              "assetRefs": [
+                "parts/part-0002/images/6d9c3adb379c9a46f3e3a631e33c92248a18542d45d72ddef2be6f72953be4e8.jpg"
+              ],
+              "excerptSha256": "49163187329931cbdd23236f40b46e8184bb51364cadd6a91d6b5455b4d91886"
+            }
+          ]
+        }
+      },
+      {
+        "id": "textbook-prompt-tuning",
+        "moduleId": "peft-family",
+        "depth": "support",
+        "kind": "mechanism",
+        "title": "提示微调",
+        "markdown": "与前缀微调不同，提示微调（Prompt Tuning）仅在输入嵌入层加入可训练的提示向量。它在离散提示的基础上，先在输入文本端插入一组连续嵌入数值的提示词元，这些词元可以以自由形式或前缀形式增强输入文本，用于特定下游任务。实践中只需把可学习的任务提示向量与输入文本向量结合起来一起送入模型。\n\n- **P-tuning** 采用自由形式组合输入文本与提示向量，通过双向 LSTM 学习软提示词元的表示，同时适用于自然语言理解与生成任务。\n- **Prompt Tuning** 以前缀形式添加提示，直接在输入前拼接连续型向量。\n\n训练中只有提示嵌入向量按任务做监督学习；由于只在输入层包含极少量可训练参数，有研究指出该方法的性能高度依赖底层语言模型的能力。",
+        "provenance": {
+          "origin": "textbook",
+          "representation": "paraphrase",
+          "sourceSpans": [
+            {
+              "materialId": "doc-1f34f82a912239a688eec436",
+              "blockIds": [
+                "block-000179"
+              ],
+              "headingPath": [
+                "使用 BF16 混合精度训练",
+                "提示微调"
+              ],
+              "lineStart": 2763,
+              "lineEnd": 2769,
+              "assetRefs": [
+                "parts/part-0002/images/06b7564300c9c3d6789b59267b5107d053b75827769dc0b60643b1c21cc17531.jpg"
+              ],
+              "excerptSha256": "3a3d5982de06d3db2c9ef396636ef0c3b8334288293dc2d74a5feb959b0b2731"
+            }
+          ]
+        }
+      },
+      {
+        "id": "model-peft-comparison",
+        "moduleId": "peft-family",
+        "depth": "core",
+        "kind": "comparison",
+        "title": "模型补充：高效微调方法的统一比较",
+        "markdown": "把上述方法放到同一组维度上，差别集中在“可训练参数加在哪里”和“推理时是否保留额外结构”：\n\n| 方法 | 可训练参数位置 | 推理时的处理 | 主要取舍 |\n|---|---|---|---|\n| 全参数微调 | 全部参数 | 无额外结构 | 效果上限高，但需 $16P$ 量级显存 |\n| LoRA | 旁路的低秩矩阵 $A, B$ | 可合并进原权重，无额外开销 | 参数极少、易实现，效果依赖秩设置 |\n| AdaLoRA | LoRA 的低秩矩阵，秩动态分配 | 同 LoRA | 自动分配秩、抑制过拟合，实现更复杂 |\n| QLoRA | 4 比特原权重 + 16 比特低秩矩阵 | 需保留量化权重 | 显存约 $0.5P$，可单卡微调超大模型 |\n| 适配器 | 每层插入的瓶颈模块 | 保留适配器则增加前向计算 | 训练参数少，结构改动多 |\n| 前缀微调 | 每层可训练前缀 $P^K, P^V$ | 前缀占用注意力上下文 | 不改原权重，前缀长度需调 |\n| 提示微调 | 输入层连续提示向量 | 提示占用输入位置 | 参数最少，强依赖底座能力 |",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "textbook-lora-variants",
+            "textbook-other-peft-intro",
+            "textbook-adapter-tuning",
+            "textbook-prefix-tuning",
+            "textbook-prompt-tuning"
+          ]
+        }
+      },
+      {
+        "id": "model-method-selection",
+        "moduleId": "selection-check",
+        "depth": "core",
+        "kind": "application",
+        "title": "模型补充：按资源与任务选择微调方法",
+        "markdown": "选型可以先看资源、再看任务：\n\n1. 显存足以容纳全量微调的参数、梯度与优化器状态，且需要最大程度改变模型行为时，选全参数微调。\n2. 显存受限但希望效果接近全量微调时，优先 LoRA；希望自动分配秩、抑制过拟合时用 AdaLoRA。\n3. 只有单卡且模型达上百亿参数时，考虑 QLoRA 以把显存降到约 $0.5P$。\n4. 目标是在预训练语言模型上适配小任务、追求极少参数时，可考虑适配器、前缀或提示微调；但在大语言模型场景中它们的应用相对有限，提示微调还更依赖底座能力。\n\n无论选哪种方法，都要回到同一条判据：可训练参数越少，显存主要被冻结的 $2P$ 占据，节省的上限也就越接近 $16P \\to 2P$。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "model-peft-comparison"
+          ]
+        }
+      },
+      {
+        "id": "model-check-exercise",
+        "moduleId": "selection-check",
+        "depth": "core",
+        "kind": "exercise",
+        "title": "模型补充：达成检查",
+        "markdown": "1. 某模型原始参数量为 $P$，LoRA 可训练参数量 $P_{\\mathrm{LoRA}} \\ll P$。请说明为什么它的显存近似为 $2P$ 而不是 $16P$，并指出 14 GB 算例中哪一部分是真正新增的开销。\n2. 判断：把原始权重换成 4 比特以减少显存、再训练低秩矩阵，这属于 LoRA 还是 QLoRA？能否据此说 LoRA 会降低推理精度？\n3. 在适配器、前缀微调、提示微调中任选一种，说明它把可训练参数加在什么位置，以及推理时是否必须保留这部分结构。",
+        "provenance": {
+          "origin": "model",
+          "basedOnBlockIds": [
+            "model-lora-memory-example",
+            "model-peft-comparison"
+          ]
+        }
+      }
+    ],
+    "learningAssets": [
+      {
+        "id": "peft-selection-check",
+        "type": "formative-check",
+        "anchorBlockId": "model-check-exercise",
+        "moduleId": "selection-check",
+        "depth": "core",
+        "title": "微调方法选择自测",
+        "outcomeRefs": [
+          "estimate-lora-memory",
+          "select-peft-method"
+        ],
+        "learningPurpose": "检查学习者能否把显存构成与推理影响迁移到具体方法选择，而不只是记住方法名称。",
+        "grounding": {
+          "basedOnBlockIds": [
+            "model-lora-memory-example",
+            "model-peft-comparison"
+          ]
+        },
+        "config": {
+          "attempts": 2,
+          "questions": 3
+        },
+        "fallback": {
+          "type": "markdown",
+          "markdown": "请回答：LoRA 显存为何主要仍是 $2P$？量化原权重后训练低秩矩阵属于哪种方法？适配器在推理时是否可以移除？"
+        }
+      }
+    ]
+  },
+  "subtitle": "第三章 大模型微调",
+  "clusterId": "model-fine-tuning",
+  "clusterIds": [
+    "model-fine-tuning"
+  ],
+  "role": "branch",
+  "related": [],
+  "kind": "concept",
+  "sourceSpans": [
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000164"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "指令微调的训练策略"
+      ],
+      "lineStart": 2660,
+      "lineEnd": 2663,
+      "assetRefs": [],
+      "excerptSha256": "0d88138b6717620c45eafecead9923c4d92abff2dd045f8a8b9ed7e21205dbab"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000165"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "优化设置"
+      ],
+      "lineStart": 2664,
+      "lineEnd": 2673,
+      "assetRefs": [],
+      "excerptSha256": "5847d759fb4b468a57a46ba129efbe6284ff296fff51dd61e6fc94691e19f271"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000166"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "数据组织策略"
+      ],
+      "lineStart": 2674,
+      "lineEnd": 2677,
+      "assetRefs": [],
+      "excerptSha256": "3fd8d1db26a7dca3ab11f665da01de9e255bc29f9dc1d4d59788b4065d710ed0"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000167"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "平衡数据分布"
+      ],
+      "lineStart": 2678,
+      "lineEnd": 2685,
+      "assetRefs": [],
+      "excerptSha256": "ef4df70d6240542bc017e324bffd782c0906d773b055584697a2021e16f8be0d"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000168"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "多阶段指令数据微调"
+      ],
+      "lineStart": 2686,
+      "lineEnd": 2689,
+      "assetRefs": [],
+      "excerptSha256": "f47b5a91df4f96bacbc3a9a1fd246b8b7bb180a712c2a854e83b2ef110cc1f66"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000169"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "结合预训练数据与指令微调数据"
+      ],
+      "lineStart": 2690,
+      "lineEnd": 2693,
+      "assetRefs": [],
+      "excerptSha256": "816b40adcc7817c1a279f9c7be6ae8a79a5314f4a79cd7942b9eb0b71f7d1732"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000170"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "参数高效的模型微调"
+      ],
+      "lineStart": 2694,
+      "lineEnd": 2697,
+      "assetRefs": [],
+      "excerptSha256": "72cce211fe54eab2ada50af585dc571c86a272d00f53eb46b6d59cbb7c287e9e"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000171"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "低秩适配微调方法"
+      ],
+      "lineStart": 2698,
+      "lineEnd": 2704,
+      "assetRefs": [
+        "parts/part-0002/images/7822702fed112c4d9a9f959f793fb8368fe3b978ace80e3cc9ca965958b0148e.jpg"
+      ],
+      "excerptSha256": "ccd514670b68db3a7a228488221d2acb6a2555dbc97739475530d186716ac234"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000172"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "LoRA 基础"
+      ],
+      "lineStart": 2705,
+      "lineEnd": 2720,
+      "assetRefs": [],
+      "excerptSha256": "60b473b044684ce628c339acba882a9220fbee0479dc6d55f34e42aeb6732c89"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000173"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "LoRA 所需的显存估计"
+      ],
+      "lineStart": 2721,
+      "lineEnd": 2724,
+      "assetRefs": [],
+      "excerptSha256": "f447955260c4b47c3611d36acfab59ccc1b5cb931e5ad9c0179a0b4053ba9a98"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000174"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "LoRA 变种"
+      ],
+      "lineStart": 2725,
+      "lineEnd": 2728,
+      "assetRefs": [],
+      "excerptSha256": "474106eaf9a7f390969d4470ebdf3eaa4a90614bcb162e3293d4b04f1ce35c32"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000175"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "LoRA 在大语言模型中的应用"
+      ],
+      "lineStart": 2729,
+      "lineEnd": 2732,
+      "assetRefs": [],
+      "excerptSha256": "a1fbf9e9b482a01072acf8c691a00d8f0dc92a4655c6f9a5fa336893859d1019"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000176"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "其他高效微调方法"
+      ],
+      "lineStart": 2733,
+      "lineEnd": 2739,
+      "assetRefs": [
+        "parts/part-0002/images/5e6f21174c3bc41d07280d8f595ee3fc6dafb337f2f71de6866ee5a3d03ca518.jpg"
+      ],
+      "excerptSha256": "b942241097e6429c06a3789f49e2ef64d619425e14516cc5fdec469d1a7c4653"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000177"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "适配器微调"
+      ],
+      "lineStart": 2740,
+      "lineEnd": 2749,
+      "assetRefs": [],
+      "excerptSha256": "86e262233fe10bec5f509c7eadc136f82bd50f3ada757c5ece267f583ea3e8b9"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000178"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "前缀微调"
+      ],
+      "lineStart": 2750,
+      "lineEnd": 2762,
+      "assetRefs": [
+        "parts/part-0002/images/6d9c3adb379c9a46f3e3a631e33c92248a18542d45d72ddef2be6f72953be4e8.jpg"
+      ],
+      "excerptSha256": "49163187329931cbdd23236f40b46e8184bb51364cadd6a91d6b5455b4d91886"
+    },
+    {
+      "materialId": "doc-1f34f82a912239a688eec436",
+      "blockIds": [
+        "block-000179"
+      ],
+      "headingPath": [
+        "使用 BF16 混合精度训练",
+        "提示微调"
+      ],
+      "lineStart": 2763,
+      "lineEnd": 2769,
+      "assetRefs": [
+        "parts/part-0002/images/06b7564300c9c3d6789b59267b5107d053b75827769dc0b60643b1c21cc17531.jpg"
+      ],
+      "excerptSha256": "3a3d5982de06d3db2c9ef396636ef0c3b8334288293dc2d74a5feb959b0b2731"
+    }
+  ],
+  "modelEnriched": true,
+  "pos": [
+    3013,
+    2702
+  ],
+  "scale": 0.93
+}
