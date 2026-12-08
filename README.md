@@ -404,10 +404,14 @@ python scripts/export_course_delivery.py --course-id software-engineering --outp
 ```
 
 `--output` 可以指定一个新目录或 `.zip` 文件。交付包始终包含知识图谱和字段说明，
-若有已发布的视频切片，脚本会自动打包并附上原视频时码。
+若有已发布的视频切片，脚本会自动打包，并生成可按视频查找知识点的 `video-graph.json`。
+知识点的 `extendedUnderstanding` 字段保留课程阅读页的「拓展理解」内容块和原有顺序。
 
 - `--ability-course-id` 追加指定的能力图谱，并在知识图谱写入 `abilityGraphId`。
-- `--question-bank-id` 从指定题库导入仅引用当前课程的习题，交付中的 `knowledgeRefs` 留空。
+- `--question-bank-id` 从指定题库导入仅引用当前课程的习题。`knowledgeRefs` 指向交付的知识点，
+  `abilityRefs` 指向随包导出的能力点。
+- `--video-dir` 可指定含 `manifest.json` 和 `clips/` 的已发布课程视频目录，默认读取
+  `course-data/videos/<course-id>/`。
 - `--graph-id`、`--ability-graph-id` 可指定对外使用的图谱 ID，默认沿用对应课程包 ID。
   多门课共享能力图谱时，应传相同的能力课程包 ID 和能力图谱 ID。
 
