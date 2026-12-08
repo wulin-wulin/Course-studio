@@ -22,6 +22,7 @@ from src.models.course_video import CourseVideoManifest  # noqa: E402
 COURSES = ROOT / "course-data" / "courses"
 COURSE_ID_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 MATURITY_LEVELS = {"初级", "中级", "高级", "卓越"}
+OBJECTIVE_QUESTION_TYPES = {"单项选择题", "多项选择题", "单选题", "多选题", "判断题"}
 
 FIELD_GUIDE = """`knowledge-graph.json` 是整门课程的知识图谱。关联能力图谱时，包内含可由多门课程共享的 `ability-graph.json`。有已发布视频清单时，`video-graph.json` 记录从视频到知识点的图谱，`clips/` 保存对应的 MP4 切片。
 
@@ -205,6 +206,7 @@ def build_graph(course_id: str, graph_id: str, warnings: list[str], *, ability: 
 
 def add_course_questions(
     knowledge_graph: dict, question_bank_id: str, ability_graph: dict | None, warnings: list[str],
+    *, objective_only: bool = False,
 ) -> None:
     bank, index = read_course(question_bank_id)
     course_id = knowledge_graph["courseId"]
@@ -222,6 +224,8 @@ def add_course_questions(
         source_knowledge_refs = item.get("knowledgeRefs") or []
         referenced_courses = {ref["courseId"] for ref in source_knowledge_refs}
         if referenced_courses != {course_id}:
+            continue
+        if objective_only and item.get("subtitle") not in OBJECTIVE_QUESTION_TYPES:
             continue
         node = make_node(graph_id, item, "question", 3, [
             {"attributeTypeName": "题目来源", "attributeContent": bank["title"]},
@@ -259,7 +263,8 @@ def add_course_questions(
         sources = "、".join(f"`{item}`" for item in sorted(unbundled_ability_sources))
         warnings.append(f"部分习题关联的能力图谱未随包交付：{sources}。")
     if not any(node["nodeType"] == "question" for node in knowledge_graph["nodes"]):
-        warnings.append(f"题库 `{question_bank_id}` 中暂无专属课程 `{course_id}` 的题目。")
+        scope = "客观题" if objective_only else "题目"
+        warnings.append(f"题库 `{question_bank_id}` 中暂无专属课程 `{course_id}` 的{scope}。")
 
 
 def add_video_clips(knowledge_graph: dict, destination: Path, video_dir: Path | None) -> None:
@@ -355,6 +360,7 @@ def export_delivery(
     ability_graph_id: str | None = None,
     question_bank_id: str | None = None,
     video_dir: Path | None = None,
+    objective_only: bool = False,
 ) -> None:
     output = output.absolute()
     if output.exists() or output.is_symlink():
@@ -372,7 +378,10 @@ def export_delivery(
         graphs["ability-graph.json"] = build_graph(ability_course_id, ability_graph_id, warnings, ability=True)
         knowledge_graph["abilityGraphId"] = ability_graph_id
     if question_bank_id is not None:
-        add_course_questions(knowledge_graph, question_bank_id, graphs.get("ability-graph.json"), warnings)
+        add_course_questions(
+            knowledge_graph, question_bank_id, graphs.get("ability-graph.json"), warnings,
+            objective_only=objective_only,
+        )
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".course-delivery-", dir=output.parent) as workspace:
@@ -388,6 +397,8 @@ def export_delivery(
                 json.dumps(graph, ensure_ascii=False, allow_nan=False, indent=2) + "\n", encoding="utf-8",
             )
         guide = f"# 《{knowledge_graph['graphName']}》交付字段说明\n\n{FIELD_GUIDE}"
+        if question_bank_id is not None and objective_only:
+            guide += "\n## 本次习题范围\n\n本包只收录客观题（单项选择、多项选择、判断）。\n"
         if warnings:
             guide += "\n## 源数据提示\n\n" + "\n".join(f"- {warning}" for warning in warnings) + "\n"
         (staging / "字段说明.md").write_text(guide, encoding="utf-8")
@@ -409,6 +420,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--course-id", required=True, help="知识图谱对应的 Studio 课程包 ID")
     parser.add_argument("--ability-course-id", help="选填，能力图谱对应的 Studio 课程包 ID")
     parser.add_argument("--question-bank-id", help="选填，题库对应的 Studio 课程包 ID")
+    parser.add_argument("--objective-only", action="store_true", help="仅导出单选、多选和判断题")
     parser.add_argument("--video-dir", type=Path, help="选填，含 manifest.json 和 clips/ 的已发布课程视频目录")
     parser.add_argument("--graph-id", help="知识图谱的交付 ID，默认等于 --course-id")
     parser.add_argument("--ability-graph-id", help="能力图谱的交付 ID，默认等于 --ability-course-id")
@@ -419,6 +431,7 @@ def main(argv: list[str] | None = None) -> None:
             args.output, args.course_id, graph_id=args.graph_id,
             ability_course_id=args.ability_course_id, ability_graph_id=args.ability_graph_id,
             question_bank_id=args.question_bank_id, video_dir=args.video_dir,
+            objective_only=args.objective_only,
         )
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.exit(1, f"导出失败：{exc}\n")

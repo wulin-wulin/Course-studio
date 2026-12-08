@@ -410,6 +410,7 @@ python scripts/export_course_delivery.py --course-id software-engineering --outp
 - `--ability-course-id` 追加指定的能力图谱，并在知识图谱写入 `abilityGraphId`。
 - `--question-bank-id` 从指定题库导入仅引用当前课程的习题。`knowledgeRefs` 指向交付的知识点，
   `abilityRefs` 指向随包导出的能力点。
+- `--objective-only` 将习题范围限定为单选题、多选题和判断题。
 - `--video-dir` 可指定含 `manifest.json` 和 `clips/` 的已发布课程视频目录，默认读取
   `course-data/videos/<course-id>/`。
 - `--graph-id`、`--ability-graph-id` 可指定对外使用的图谱 ID，默认沿用对应课程包 ID。
