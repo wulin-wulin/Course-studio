@@ -345,8 +345,8 @@ export function CourseForestViewport({
           type="button"
           className="course-forest__back-button"
           onClick={onBackToCatalog}
-          aria-label="返回课程导览"
-          title="返回课程导览"
+          aria-label="返回课程列表"
+          title="返回课程列表"
         >
           <ArrowLeft aria-hidden="true" size={16} />
         </button>

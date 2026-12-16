@@ -428,7 +428,7 @@ export function CourseReadingPage({
           <nav className="course-reader__breadcrumb" aria-label="阅读导航">
             <button type="button" onClick={onBackToCatalog}>
               <Home aria-hidden="true" size={15} />
-              课程导览
+              课程列表
             </button>
             <ChevronRight aria-hidden="true" size={13} />
             <button type="button" onClick={onBackToForest}>
@@ -617,7 +617,7 @@ export function CourseReadingPage({
               </button>
               <button type="button" onClick={onBackToCatalog}>
                 <Home aria-hidden="true" size={15} />
-                返回课程导览
+                返回课程列表
               </button>
             </div>
           </>
