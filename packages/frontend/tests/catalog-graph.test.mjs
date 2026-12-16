@@ -24,10 +24,10 @@ before(async () => {
   canvasElements = await import(`data:text/javascript;base64,${Buffer.from(canvasResult.outputFiles[0].text).toString("base64")}`);
 });
 
-test("the case course group has one locked canvas image with the original PNG dimensions", async () => {
+test("the teacher AI literacy group has one locked canvas image with the original PNG dimensions", async () => {
   const catalog = JSON.parse(await readFile(path.resolve(testDirectory, "../../../course-data/course-catalog.json"), "utf8"));
   const caseGroup = catalog.groups.find((group) => group.id === canvasElements.CASE_COURSE_GROUP_ID);
-  assert.equal(caseGroup?.name, "案例");
+  assert.equal(caseGroup?.name, "教师人工智能素养");
 
   const elements = canvasElements.courseGroupCanvasElements(canvasElements.CASE_COURSE_GROUP_ID);
   assert.equal(elements.length, 1);
