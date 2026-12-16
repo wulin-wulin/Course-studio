@@ -14,6 +14,7 @@ import { CourseReadingPage } from "../course/CourseReadingPage";
 import { AgentPanel } from "../chat/AgentPanel";
 import { ReviewWorkspace } from "../review/ReviewWorkspace";
 import type { CourseMeta } from "@/course/forest/types";
+import { loadCourseCatalogPath } from "@/course/catalogNavigation";
 import {
   COURSE_GENERATION_RESUME_EVENT,
   useCourseGenerationStore,
@@ -553,15 +554,21 @@ function CourseWorkspace({
 }) {
   const [course, setCourse] = useState<CourseMeta | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [catalogPath, setCatalogPath] = useState("/");
 
   useEffect(() => {
     let alive = true;
     setCourse(null);
     setError(null);
+    setCatalogPath("/");
 
     void (async () => {
       try {
-        const response = await fetch(`/api/courses/${encodeURIComponent(route.courseId)}`, { cache: "no-store" });
+        const [response, parentPath] = await Promise.all([
+          fetch(`/api/courses/${encodeURIComponent(route.courseId)}`, { cache: "no-store" }),
+          loadCourseCatalogPath(route.courseId),
+        ]);
+        if (alive) setCatalogPath(parentPath);
         if (!response.ok) throw new Error(`课程请求失败（${response.status}）`);
         const payload: unknown = await response.json();
         const nextCourse = unwrapCourse(payload);
@@ -593,9 +600,9 @@ function CourseWorkspace({
           <button
             type="button"
             className="rounded-md border border-border px-3 py-1.5 text-sm text-primary-text hover:bg-primary-light"
-            onClick={() => navigate("/")}
+            onClick={() => navigate(catalogPath)}
           >
-            返回课程导览
+            返回课程列表
           </button>
         </div>
       </div>
@@ -620,9 +627,9 @@ function CourseWorkspace({
           <button
             type="button"
             className="rounded-md border border-border px-3 py-1.5 text-sm text-primary-text hover:bg-primary-light"
-            onClick={() => navigate("/")}
+            onClick={() => navigate(catalogPath)}
           >
-            返回课程导览
+            返回课程列表
           </button>
         </div>
       </div>
@@ -641,7 +648,7 @@ function CourseWorkspace({
         routeClusterId={route.clusterId}
         onOpenPoint={openPoint}
         onBackToForest={() => navigate(forestPath)}
-        onBackToCatalog={() => navigate("/")}
+        onBackToCatalog={() => navigate(catalogPath)}
       />
     );
   }
@@ -650,7 +657,7 @@ function CourseWorkspace({
     <CourseForestViewport
       course={course}
       onOpenPoint={openPoint}
-      onBackToCatalog={() => navigate("/")}
+      onBackToCatalog={() => navigate(catalogPath)}
     />
   );
 }
